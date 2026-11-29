@@ -1,0 +1,17 @@
+{
+  "pattern": "**/*.{ts,tsx,mjs}",
+  "ignore": [
+    "**/node_modules/**",
+    "**/web/dist/**",
+    "**/coverage/**",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/test/fixtures/**"
+  ],
+  "minTokens": 50,
+  "minLines": 5,
+  "threshold": 3,
+  "reporters": ["console"],
+  "absolute": false,
+  "gitignore": true
+}

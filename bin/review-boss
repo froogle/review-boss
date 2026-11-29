@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# review-boss launcher: runs the production build from the repo this script lives in.
+# Rebuilds the UI only when sources are newer than web/dist (or with --rebuild).
+# Other flags (--host, --port, --no-open, --help) go to server/main.ts.
+set -euo pipefail
+
+# Resolve our real path through symlinks (~/.local/bin/review-boss -> <repo>/bin/review-boss).
+self="${BASH_SOURCE[0]}"
+while [ -L "$self" ]; do
+  target="$(readlink "$self")"
+  case "$target" in
+    /*) self="$target" ;;
+    *) self="$(dirname "$self")/$target" ;;
+  esac
+done
+repo="$(cd "$(dirname "$self")/.." && pwd -P)"
+cd "$repo"
+
+rebuild=0
+help=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --rebuild) rebuild=1 ;;
+    -h|--help) help=1; args+=("$arg") ;;
+    *) args+=("$arg") ;;
+  esac
+done
+
+if [ ! -x node_modules/.bin/tsx ]; then
+  echo "review-boss: dependencies missing in $repo; run scripts/install.sh" >&2
+  exit 1
+fi
+
+if [ "$help" = 0 ]; then
+  stamp=web/dist/index.html
+  if [ "$rebuild" = 1 ] || [ ! -f "$stamp" ] ||
+    [ -n "$(find web shared vite.config.ts package-lock.json -newer "$stamp" -not -path 'web/dist/*' -print -quit)" ]; then
+    echo "Building the UI..."
+    node_modules/.bin/vite build --logLevel warn
+  fi
+fi
+
+exec node_modules/.bin/tsx server/main.ts ${args[@]+"${args[@]}"}

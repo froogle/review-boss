@@ -1,0 +1,243 @@
+import { type JSX, type ReactNode, useState } from 'react';
+
+import { errorMessage } from '../shared/errors';
+import {
+  type PostedReview,
+  postJson,
+  type PreviewComment,
+  type ReviewEvent,
+  type ReviewPreview,
+} from './api';
+import { MarkdownField } from './MarkdownField';
+import { Spinner } from './Spinner';
+
+const EVENTS: { value: ReviewEvent; label: string }[] = [
+  { value: 'COMMENT', label: 'Comment' },
+  { value: 'REQUEST_CHANGES', label: 'Request changes' },
+  { value: 'APPROVE', label: 'Approve' },
+];
+
+const where = (c: PreviewComment) =>
+  c.endLine === c.line ? `${c.path}:${c.line}` : `${c.path}:${c.line}–${c.endLine}`;
+
+export function RunningNotice({ running }: { running: boolean }): ReactNode {
+  return (
+    running && (
+      <p role="status">Reviewers are still running. Wait for them to finish before posting.</p>
+    )
+  );
+}
+
+// The fully editable review preview (spec §10): the summary, each inline comment and the review
+// type, posted only when Post review is pressed. `previous`: reviews already posted for this
+// session; posting another one has to be asked for.
+export function ReviewPreviewForm({
+  sessionId,
+  preview,
+  previous,
+  agentsRunning,
+  onPosted,
+  onCancel,
+}: {
+  sessionId: number;
+  preview: ReviewPreview;
+  previous: PostedReview[];
+  agentsRunning: boolean;
+  onPosted: (review: PostedReview) => void;
+  onCancel: () => void;
+}): JSX.Element {
+  const [comments, setComments] = useState<PreviewComment[]>(preview.comments);
+  const [body, setBody] = useState(preview.body);
+  const [event, setEvent] = useState<ReviewEvent>('COMMENT');
+  const [another, setAnother] = useState(false);
+  const { posting, error, post } = usePosting(sessionId, onPosted);
+  const last = previous.at(-1);
+
+  return (
+    <form
+      className="panel stack"
+      aria-label="Review preview"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void post({ event, body, comments, another });
+      }}
+    >
+      <h2>Review preview</h2>
+      <RunningNotice running={agentsRunning} />
+      {last && (
+        <AlreadyPosted last={last} another={another} disabled={posting} onAnother={setAnother} />
+      )}
+      <MarkdownField
+        heading="Review summary"
+        label="Review summary"
+        value={body}
+        disabled={posting}
+        onChange={setBody}
+      />
+      <InlineComments
+        comments={comments}
+        disabled={posting}
+        onEdit={(i, v) => setComments((cs) => cs.map((x, j) => (j === i ? { ...x, body: v } : x)))}
+      />
+      <ReviewType event={event} disabled={posting} onChange={setEvent} />
+      <PostActions
+        posting={posting}
+        error={error}
+        canPost={
+          !agentsRunning && (!last || another) && comments.every((c) => c.body.trim() !== '')
+        }
+        onCancel={onCancel}
+      />
+    </form>
+  );
+}
+
+// Posting the review to GitHub; on failure the form stays, with the error. `another`: post even
+// though a review was posted for this session before.
+function usePosting(sessionId: number, onPosted: (review: PostedReview) => void) {
+  const [posting, setPosting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function post({
+    another,
+    ...review
+  }: {
+    event: ReviewEvent;
+    body: string;
+    comments: PreviewComment[];
+    another: boolean;
+  }) {
+    setPosting(true);
+    setError(null);
+    try {
+      onPosted(
+        await postJson<PostedReview>(`/api/sessions/${sessionId}/posted-reviews`, {
+          ...review,
+          ...(another && { another: true }),
+        }),
+      );
+    } catch (e) {
+      setPosting(false);
+      setError(errorMessage(e));
+    }
+  }
+  return { posting, error, post };
+}
+
+// Posting's progress or failure, and Post review / Cancel.
+function PostActions({
+  posting,
+  error,
+  canPost,
+  onCancel,
+}: {
+  posting: boolean;
+  error: string | null;
+  canPost: boolean; // apart from a post already under way
+  onCancel: () => void;
+}) {
+  return (
+    <>
+      {posting && (
+        <ol className="steps">
+          <li className="step-active">
+            <Spinner /> Posting review to GitHub
+          </li>
+        </ol>
+      )}
+      {error !== null && <div role="alert">Posting failed: {error}</div>}
+      <div className="row">
+        <button type="submit" disabled={posting || !canPost}>
+          Post review
+        </button>
+        <button type="button" className="btn-subtle" disabled={posting} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </>
+  );
+}
+
+// Each inline comment of the review, editable.
+function InlineComments({
+  comments,
+  disabled,
+  onEdit,
+}: {
+  comments: PreviewComment[];
+  disabled: boolean;
+  onEdit: (index: number, body: string) => void;
+}) {
+  if (comments.length === 0) return <p className="muted">No inline comments.</p>;
+  return comments.map((c, i) => (
+    <MarkdownField
+      key={i}
+      heading={<span className="location">{where(c)}</span>}
+      label={`Comment on ${where(c)}`}
+      value={c.body}
+      disabled={disabled}
+      onChange={(v) => onEdit(i, v)}
+    />
+  ));
+}
+
+// A review was posted for this session before: link it, and ask before posting another.
+function AlreadyPosted({
+  last,
+  another,
+  disabled,
+  onAnother,
+}: {
+  last: PostedReview;
+  another: boolean;
+  disabled: boolean;
+  onAnother: (another: boolean) => void;
+}) {
+  return (
+    <div role="status" className="stack">
+      <span>
+        A review was already posted for this session.{' '}
+        <a href={last.url} target="_blank" rel="noreferrer">
+          View on GitHub
+        </a>
+      </span>
+      <label>
+        <input
+          type="checkbox"
+          checked={another}
+          disabled={disabled}
+          onChange={(e) => onAnother(e.target.checked)}
+        />{' '}
+        Post another review
+      </label>
+    </div>
+  );
+}
+
+// Comment, Request changes or Approve.
+function ReviewType({
+  event,
+  disabled,
+  onChange,
+}: {
+  event: ReviewEvent;
+  disabled: boolean;
+  onChange: (event: ReviewEvent) => void;
+}) {
+  return (
+    <fieldset className="row" disabled={disabled}>
+      <legend>Review type</legend>
+      {EVENTS.map((ev) => (
+        <label key={ev.value}>
+          <input
+            type="radio"
+            name="event"
+            value={ev.value}
+            checked={event === ev.value}
+            onChange={() => onChange(ev.value)}
+          />{' '}
+          {ev.label}
+        </label>
+      ))}
+    </fieldset>
+  );
+}

@@ -1,0 +1,476 @@
+/* Colour themes (#27). One token block per theme, selected by data-theme on <html> (set before
+   first paint by the inline script in web/index.html, then by web/settings.ts). Navy is also the
+   :root fallback. Swatches in the settings panel carry data-theme too, so they render in their
+   own theme. Every block defines every colour token, as #rrggbb only (web/diffTheme.ts appends
+   alpha for Monaco). Metadata (names, light/dark) lives in web/themes.ts. Contrast is checked by
+   web/themes.test.tsx (`npx tsx scripts/checkContrast.ts` prints the table). Adding a colour
+   token = add it to every block. Loaded after styles.css (web/main.tsx), so these win over its :root. */
+
+/* Navy (dark) */
+:root,
+[data-theme="navy"] {
+  color-scheme: dark;
+  --bg: #0c1628;
+  --surface: #13213a;
+  --surface-raised: #1a2b4a;
+  --surface-hover: #233a60;
+  --border: #253a5e;
+  --border-strong: #375586;
+  --grid-dot: #223a62;
+  --connector: #6585b5;
+  --text: #d3dcee;
+  --text-strong: #f2f6fd;
+  --text-muted: #9badcc;
+  --text-faint: #8193b5;
+  --accent: #4fd3ea;
+  --accent-strong: #8ce4f4;
+  --accent-bg: #1d3d56;
+  --on-accent: #052230;
+  --status-working: #f5b942;
+  --status-pass: #43d79c;
+  --status-blocker: #ff7272;
+  --status-error: #93a3c0;
+  --sev-blocker: #ff7272;
+  --sev-major: #ff9a55;
+  --sev-minor: #ead15e;
+  --sev-nit: #93a3c0;
+  --on-diff: #43d79c;
+  --off-diff: #b7a3ff;
+  --added: #43d79c;
+  --removed: #ff7272;
+  --draft-on: #f5b942;
+  --draft-off: #93a3c0;
+  --code-text: #f0c99a;
+  --code-bg: #0f1c33;
+  --code-symbol: #8cc8f0;
+  --shadow: #000000;
+}
+
+/* Midnight Ink (dark) */
+[data-theme="ink"] {
+  color-scheme: dark;
+  --bg: #0b0c16;
+  --surface: #12131f;
+  --surface-raised: #1a1b2b;
+  --surface-hover: #25273d;
+  --border: #26283c;
+  --border-strong: #3a3d5a;
+  --grid-dot: #1d1f33;
+  --connector: #6d72a3;
+  --text: #d6d8ec;
+  --text-strong: #f4f4fc;
+  --text-muted: #a2a5c4;
+  --text-faint: #8689ae;
+  --accent: #9d9bff;
+  --accent-strong: #c4c2ff;
+  --accent-bg: #282943;
+  --on-accent: #12103a;
+  --status-working: #f0b44c;
+  --status-pass: #4cd6a0;
+  --status-blocker: #ff7a85;
+  --status-error: #9a9db8;
+  --sev-blocker: #ff7a85;
+  --sev-major: #ff9e5e;
+  --sev-minor: #e8d266;
+  --sev-nit: #9a9db8;
+  --on-diff: #4cd6a0;
+  --off-diff: #5fc8f5;
+  --added: #4cd6a0;
+  --removed: #ff7a85;
+  --draft-on: #f0b44c;
+  --draft-off: #9a9db8;
+  --code-text: #f2c48d;
+  --code-bg: #0e0f1b;
+  --code-symbol: #8fd0ff;
+  --shadow: #000000;
+}
+
+/* Graphite (dark) */
+[data-theme="graphite"] {
+  color-scheme: dark;
+  --bg: #1b1c1e;
+  --surface: #232427;
+  --surface-raised: #2c2d31;
+  --surface-hover: #38393e;
+  --border: #3a3b40;
+  --border-strong: #50525a;
+  --grid-dot: #2e2f33;
+  --connector: #808389;
+  --text: #dddbd6;
+  --text-strong: #f6f5f2;
+  --text-muted: #aeaca6;
+  --text-faint: #9a9893;
+  --accent: #69b7ff;
+  --accent-strong: #a3d3ff;
+  --accent-bg: #2e3c4a;
+  --on-accent: #06213d;
+  --status-working: #f2b84b;
+  --status-pass: #5fd38d;
+  --status-blocker: #ff7b72;
+  --status-error: #a3a19b;
+  --sev-blocker: #ff7b72;
+  --sev-major: #ffa05c;
+  --sev-minor: #e5cf5c;
+  --sev-nit: #a3a19b;
+  --on-diff: #5fd38d;
+  --off-diff: #c4a6ff;
+  --added: #5fd38d;
+  --removed: #ff7b72;
+  --draft-on: #f2b84b;
+  --draft-off: #a3a19b;
+  --code-text: #e9c08f;
+  --code-bg: #1f2023;
+  --code-symbol: #8ec9ff;
+  --shadow: #000000;
+}
+
+/* Forest (dark) */
+[data-theme="forest"] {
+  color-scheme: dark;
+  --bg: #0e1914;
+  --surface: #14221b;
+  --surface-raised: #1b2d24;
+  --surface-hover: #243b2f;
+  --border: #26392f;
+  --border-strong: #375443;
+  --grid-dot: #1f3329;
+  --connector: #6f9a82;
+  --text: #d2e2d6;
+  --text-strong: #f1f8f2;
+  --text-muted: #9fbba8;
+  --text-faint: #88a591;
+  --accent: #b5e06a;
+  --accent-strong: #d4f09d;
+  --accent-bg: #2e4028;
+  --on-accent: #1b2a06;
+  --status-working: #f2bd4e;
+  --status-pass: #48d1b0;
+  --status-blocker: #ff7f6e;
+  --status-error: #9db2a4;
+  --sev-blocker: #ff7f6e;
+  --sev-major: #ffa15a;
+  --sev-minor: #e6d36a;
+  --sev-nit: #9db2a4;
+  --on-diff: #48d1b0;
+  --off-diff: #b9a6ff;
+  --added: #48d1b0;
+  --removed: #ff7f6e;
+  --draft-on: #f2bd4e;
+  --draft-off: #9db2a4;
+  --code-text: #efc895;
+  --code-bg: #101c16;
+  --code-symbol: #8fd6e8;
+  --shadow: #000000;
+}
+
+/* Plum (dark) */
+[data-theme="plum"] {
+  color-scheme: dark;
+  --bg: #170f1d;
+  --surface: #201528;
+  --surface-raised: #2a1c34;
+  --surface-hover: #382645;
+  --border: #36263f;
+  --border-strong: #503a5c;
+  --grid-dot: #2c1f36;
+  --connector: #9a7aa8;
+  --text: #e6d9ec;
+  --text-strong: #fbf5fd;
+  --text-muted: #bca7c6;
+  --text-faint: #a28dad;
+  --accent: #ef8fd6;
+  --accent-strong: #f7bde8;
+  --accent-bg: #412944;
+  --on-accent: #33092a;
+  --status-working: #f4bb4d;
+  --status-pass: #50d49f;
+  --status-blocker: #ff7070;
+  --status-error: #ab9db3;
+  --sev-blocker: #ff7070;
+  --sev-major: #ffa060;
+  --sev-minor: #e9d466;
+  --sev-nit: #ab9db3;
+  --on-diff: #50d49f;
+  --off-diff: #7ec8ff;
+  --added: #50d49f;
+  --removed: #ff7070;
+  --draft-on: #f4bb4d;
+  --draft-off: #ab9db3;
+  --code-text: #f3c99a;
+  --code-bg: #1b1222;
+  --code-symbol: #9fd2ff;
+  --shadow: #000000;
+}
+
+/* Solar Dark (dark) */
+[data-theme="solar-dark"] {
+  color-scheme: dark;
+  --bg: #002b36;
+  --surface: #073642;
+  --surface-raised: #0a3d4a;
+  --surface-hover: #104858;
+  --border: #1a4e5c;
+  --border-strong: #2b6676;
+  --grid-dot: #0b3e4b;
+  --connector: #5f8f99;
+  --text: #b0bfc0;
+  --text-strong: #eee8d5;
+  --text-muted: #a7b4b4;
+  --text-faint: #98a8a9;
+  --accent: #5cb2f2;
+  --accent-strong: #8cc7f2;
+  --accent-bg: #154a5e;
+  --on-accent: #00212a;
+  --status-working: #d9aa22;
+  --status-pass: #9ab21a;
+  --status-blocker: #ff7a70;
+  --status-error: #a2afb0;
+  --sev-blocker: #ff7a70;
+  --sev-major: #f58a52;
+  --sev-minor: #cfc04c;
+  --sev-nit: #a2afb0;
+  --on-diff: #9ab21a;
+  --off-diff: #a7abf5;
+  --added: #9ab21a;
+  --removed: #ff7a70;
+  --draft-on: #d9aa22;
+  --draft-off: #98a6a6;
+  --code-text: #ea7fbd;
+  --code-bg: #01313d;
+  --code-symbol: #3fc1b5;
+  --shadow: #000000;
+}
+
+/* Paper (light) */
+[data-theme="paper"] {
+  color-scheme: light;
+  --bg: #f2f2ef;
+  --surface: #fbfbf9;
+  --surface-raised: #ffffff;
+  --surface-hover: #e7e7e2;
+  --border: #d9d9d3;
+  --border-strong: #b9b9b1;
+  --grid-dot: #d6d6cf;
+  --connector: #8a8a80;
+  --text: #2b2b28;
+  --text-strong: #121210;
+  --text-muted: #5c5c55;
+  --text-faint: #6a6a62;
+  --accent: #3a3fbf;
+  --accent-strong: #2a2e94;
+  --accent-bg: #e4e4f2;
+  --on-accent: #ffffff;
+  --status-working: #8f5d00;
+  --status-pass: #157a4a;
+  --status-blocker: #c0312b;
+  --status-error: #626a72;
+  --sev-blocker: #c0312b;
+  --sev-major: #b04a0e;
+  --sev-minor: #7a6500;
+  --sev-nit: #626a72;
+  --on-diff: #157a4a;
+  --off-diff: #0f6f7a;
+  --added: #157a4a;
+  --removed: #c0312b;
+  --draft-on: #b07a00;
+  --draft-off: #8a9096;
+  --code-text: #8a3b12;
+  --code-bg: #f1efe9;
+  --code-symbol: #1f5fa8;
+  --shadow: #3c4658;
+}
+
+/* Daylight (light) */
+[data-theme="daylight"] {
+  color-scheme: light;
+  --bg: #eaf0f6;
+  --surface: #f8fbfe;
+  --surface-raised: #ffffff;
+  --surface-hover: #dde6f0;
+  --border: #cfdbe7;
+  --border-strong: #a9bccf;
+  --grid-dot: #cdd9e5;
+  --connector: #6d839b;
+  --text: #1f2d3d;
+  --text-strong: #0b1726;
+  --text-muted: #4e6178;
+  --text-faint: #5a6c84;
+  --accent: #006f8e;
+  --accent-strong: #00566e;
+  --accent-bg: #daeaf1;
+  --on-accent: #ffffff;
+  --status-working: #8a5a00;
+  --status-pass: #12784a;
+  --status-blocker: #c4302b;
+  --status-error: #5c6b7d;
+  --sev-blocker: #c4302b;
+  --sev-major: #b0480c;
+  --sev-minor: #786300;
+  --sev-nit: #5c6b7d;
+  --on-diff: #12784a;
+  --off-diff: #6a4bc4;
+  --added: #12784a;
+  --removed: #c4302b;
+  --draft-on: #b37a00;
+  --draft-off: #7a8a9c;
+  --code-text: #8f3f0c;
+  --code-bg: #eef3f8;
+  --code-symbol: #1c5fa6;
+  --shadow: #3c4658;
+}
+
+/* Sand (light) */
+[data-theme="sand"] {
+  color-scheme: light;
+  --bg: #ede3d1;
+  --surface: #f6efe2;
+  --surface-raised: #fbf7ef;
+  --surface-hover: #e3d7c1;
+  --border: #d8c9ae;
+  --border-strong: #bca88a;
+  --grid-dot: #dccfb7;
+  --connector: #937e60;
+  --text: #3a2f22;
+  --text-strong: #1e170e;
+  --text-muted: #67573f;
+  --text-faint: #6f604a;
+  --accent: #0d6b6b;
+  --accent-strong: #08504f;
+  --accent-bg: #dadfd4;
+  --on-accent: #ffffff;
+  --status-working: #855400;
+  --status-pass: #2f7330;
+  --status-blocker: #b3261e;
+  --status-error: #6a6252;
+  --sev-blocker: #b3261e;
+  --sev-major: #a0450c;
+  --sev-minor: #6a5c00;
+  --sev-nit: #6a6252;
+  --on-diff: #2f7330;
+  --off-diff: #6845b0;
+  --added: #2f7330;
+  --removed: #b3261e;
+  --draft-on: #a36f00;
+  --draft-off: #94897a;
+  --code-text: #8b2f4f;
+  --code-bg: #efe6d6;
+  --code-symbol: #1b5d8c;
+  --shadow: #3c4658;
+}
+
+/* Mint (light) */
+[data-theme="mint"] {
+  color-scheme: light;
+  --bg: #e6f2ec;
+  --surface: #f3faf6;
+  --surface-raised: #fbfefc;
+  --surface-hover: #d6e9df;
+  --border: #c4dccf;
+  --border-strong: #9fc2b0;
+  --grid-dot: #c8ddd1;
+  --connector: #5f8573;
+  --text: #1d3329;
+  --text-strong: #0b1d15;
+  --text-muted: #47645a;
+  --text-faint: #526e61;
+  --accent: #08705c;
+  --accent-strong: #055645;
+  --accent-bg: #d7e9e4;
+  --on-accent: #ffffff;
+  --status-working: #855300;
+  --status-pass: #2d7a1f;
+  --status-blocker: #be2f2f;
+  --status-error: #5a6b63;
+  --sev-blocker: #be2f2f;
+  --sev-major: #a8480f;
+  --sev-minor: #6a5e00;
+  --sev-nit: #5a6b63;
+  --on-diff: #2d7a1f;
+  --off-diff: #7442b8;
+  --added: #2d7a1f;
+  --removed: #be2f2f;
+  --draft-on: #a87000;
+  --draft-off: #7a8c84;
+  --code-text: #8c3a6a;
+  --code-bg: #e9f4ee;
+  --code-symbol: #1c5f99;
+  --shadow: #3c4658;
+}
+
+/* Lavender (light) */
+[data-theme="lavender"] {
+  color-scheme: light;
+  --bg: #efecf7;
+  --surface: #f8f6fc;
+  --surface-raised: #fdfcff;
+  --surface-hover: #e3def1;
+  --border: #d6cfe8;
+  --border-strong: #b4a9d3;
+  --grid-dot: #d8d1ea;
+  --connector: #8a7fae;
+  --text: #2a2440;
+  --text-strong: #140f28;
+  --text-muted: #5a5275;
+  --text-faint: #655d82;
+  --accent: #6a3fc8;
+  --accent-strong: #522ba3;
+  --accent-bg: #e7e0f6;
+  --on-accent: #ffffff;
+  --status-working: #855600;
+  --status-pass: #187548;
+  --status-blocker: #c02b45;
+  --status-error: #625d76;
+  --sev-blocker: #c02b45;
+  --sev-major: #a8460f;
+  --sev-minor: #706000;
+  --sev-nit: #625d76;
+  --on-diff: #187548;
+  --off-diff: #0e6c8f;
+  --added: #187548;
+  --removed: #c02b45;
+  --draft-on: #a77200;
+  --draft-off: #8e88a6;
+  --code-text: #9a2f6e;
+  --code-bg: #f1edf9;
+  --code-symbol: #2c5fae;
+  --shadow: #3c4658;
+}
+
+/* Solar Light (light) */
+[data-theme="solar-light"] {
+  color-scheme: light;
+  --bg: #f5eedb;
+  --surface: #fdf6e3;
+  --surface-raised: #fffbf0;
+  --surface-hover: #eee8d5;
+  --border: #e2dac2;
+  --border-strong: #c9bf9f;
+  --grid-dot: #e6dec6;
+  --connector: #7d8b8b;
+  --text: #3f5058;
+  --text-strong: #073642;
+  --text-muted: #556870;
+  --text-faint: #586b72;
+  --accent: #1f6fb2;
+  --accent-strong: #17598f;
+  --accent-bg: #e2e6dd;
+  --on-accent: #ffffff;
+  --status-working: #866000;
+  --status-pass: #586a00;
+  --status-blocker: #c2241f;
+  --status-error: #5a6b71;
+  --sev-blocker: #c2241f;
+  --sev-major: #a8400e;
+  --sev-minor: #6d6400;
+  --sev-nit: #5a6b71;
+  --on-diff: #586a00;
+  --off-diff: #5b5fb5;
+  --added: #586a00;
+  --removed: #c2241f;
+  --draft-on: #a17a00;
+  --draft-off: #7f8f94;
+  --code-text: #b0306f;
+  --code-bg: #f3ecd8;
+  --code-symbol: #1b7471;
+  --shadow: #3c4658;
+}

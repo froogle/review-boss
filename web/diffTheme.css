@@ -1,0 +1,43 @@
+/* Inline diff (see web/diffTheme.ts): removed lines are faint grey text, no syntax colours,
+   no strike-through; the +/- gutter signs stay subtle. */
+.monaco-editor .line-delete .view-line span {
+  color: color-mix(in srgb, var(--text-faint) 75%, var(--surface)) !important;
+  text-decoration: none !important;
+}
+/* Inline mode keeps the base editor as a thin lane left of the head editor; hide it. */
+.monaco-diff-editor:not(.side-by-side) .editor.original {
+  opacity: 0;
+  pointer-events: none;
+}
+.monaco-editor .insert-sign,
+.monaco-editor .delete-sign {
+  opacity: 0.35;
+}
+
+/* Existing GitHub review threads rendered in view zones (web/threadZones.tsx). */
+.monaco-editor .rb-thread-host {
+  z-index: 1;
+}
+.rb-thread-zone {
+  margin: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--text);
+  font: var(--fs-sm) var(--font-sans);
+}
+.rb-thread-removed {
+  padding: var(--sp-1) var(--sp-2) 0;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
+
+/* Hovers over draft lines (web/draftLines.ts): colours come from the Monaco theme (diffTheme.ts). */
+.monaco-editor .monaco-hover {
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--shadow) 35%, transparent);
+  overflow: hidden;
+}
+.monaco-editor .monaco-hover .hover-contents {
+  padding: var(--sp-2) var(--sp-3);
+}

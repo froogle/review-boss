@@ -1,0 +1,312 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { PostReview } from './PostReview';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const preview = {
+  comments: [
+    { path: 'src/app.ts', line: 2, endLine: 2, body: 'Why uppercase?' },
+    { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this' },
+  ],
+  body: '**Comments outside the diff**',
+};
+
+const plain = {
+  comments: [{ path: 'src/app.ts', line: 2, endLine: 2, body: 'why uppercse' }],
+  body: '',
+  agentsRunning: false,
+};
+
+const posted = {
+  id: 1,
+  sessionId: 1,
+  githubReviewId: 9001,
+  event: 'APPROVE',
+  url: 'https://github.com/acme/widgets/pull/7#r-9001',
+  postedAt: '2026-11-28T10:00:00.000Z',
+};
+
+interface ApiOpts {
+  consolidate?: (init: RequestInit) => Promise<Response>;
+  post?: () => Promise<Response>;
+  previous?: object[];
+}
+
+function stubApi(opts: ApiOpts = {}) {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/sessions/1/consolidated-preview' && init?.method === 'POST') {
+      return opts.consolidate ? opts.consolidate(init) : Response.json(preview);
+    }
+    if (url === '/api/sessions/1/post-preview') return Response.json(plain);
+    const method = init?.method ?? 'GET';
+    if (url === '/api/sessions/1/posted-reviews' && method === 'GET')
+      return Response.json(opts.previous ?? []);
+    if (url === '/api/sessions/1/posted-reviews' && method === 'POST') {
+      return opts.post ? opts.post() : Response.json(posted);
+    }
+    throw new Error(`unexpected ${method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+const callsTo = (f: ReturnType<typeof stubApi>, url: string, method = 'POST') =>
+  f.mock.calls.filter(([u, init]) => u === url && (init?.method ?? 'GET') === method);
+const postCalls = (f: ReturnType<typeof stubApi>) => callsTo(f, '/api/sessions/1/posted-reviews');
+// The JSON body of a recorded fetch call.
+function sentJson(call: [url: string, init?: RequestInit | undefined] | undefined): unknown {
+  const body = call?.[1]?.body;
+  if (typeof body !== 'string') throw new TypeError('expected a call with a JSON body');
+  return JSON.parse(body);
+}
+
+// A controllable EventSource for the session's SSE stream.
+function stubEvents() {
+  const listeners = new Map<string, (e: MessageEvent) => void>();
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      constructor(public url: string) {}
+      addEventListener(type: string, fn: (e: MessageEvent) => void) {
+        listeners.set(type, fn);
+      }
+      close() {}
+    },
+  );
+  return (type: string, data: unknown) =>
+    act(() => listeners.get(type)?.(new MessageEvent(type, { data: JSON.stringify(data) })));
+}
+
+const run = (status: string) => ({ id: 1, agentKey: 'security', status });
+
+describe('PostReview', () => {
+  it('consolidates, then posts nothing until the preview is confirmed, then posts the edited review once', async () => {
+    const fetchMock = stubApi();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    const first = await screen.findByLabelText('Comment on src/app.ts:2');
+    expect(sentJson(callsTo(fetchMock, '/api/sessions/1/consolidated-preview')[0])).toEqual({
+      polishMine: false,
+    });
+    expect(postCalls(fetchMock)).toEqual([]);
+
+    await user.clear(first);
+    await user.type(first, 'Please keep lowercase');
+    const summary = screen.getByLabelText('Review summary');
+    await user.type(summary, '\nLooks good');
+    await user.click(screen.getByLabelText('Approve'));
+    expect(postCalls(fetchMock)).toEqual([]);
+
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+
+    expect(await screen.findByText(/Review posted/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /View on GitHub/ }).getAttribute('href')).toBe(
+      posted.url,
+    );
+    const calls = postCalls(fetchMock);
+    expect(calls).toHaveLength(1);
+    expect(sentJson(calls[0])).toEqual({
+      event: 'APPROVE',
+      body: '**Comments outside the diff**\nLooks good',
+      comments: [
+        { path: 'src/app.ts', line: 2, endLine: 2, body: 'Please keep lowercase' },
+        { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this' },
+      ],
+    });
+  });
+
+  it('asks for your own comments to be polished too when "Polish mine too" is ticked', async () => {
+    const fetchMock = stubApi();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+
+    await user.click(screen.getByLabelText('Polish mine too'));
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByLabelText('Review summary');
+
+    expect(sentJson(callsTo(fetchMock, '/api/sessions/1/consolidated-preview')[0])).toEqual({
+      polishMine: true,
+    });
+  });
+
+  it('defaults to Comment and labels multi-line comments with their range', async () => {
+    stubApi();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    expect(await screen.findByLabelText('Comment on src/app.ts:4–6')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>('Comment').checked).toBe(true);
+  });
+
+  it('previews the summary and each comment as rendered Markdown', async () => {
+    stubApi();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByLabelText('Review summary');
+
+    await user.click(screen.getByRole('button', { name: 'Preview Review summary' }));
+    expect(screen.queryByLabelText('Review summary')).toBeNull();
+    expect(screen.getByText('Comments outside the diff').tagName).toBe('STRONG');
+
+    await user.click(screen.getByRole('button', { name: 'Write Review summary' }));
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Review summary').value).toBe(
+      '**Comments outside the diff**',
+    );
+
+    // The text box grows to fit its text. jsdom's CSS.supports says yes to everything, so pretend
+    // field-sizing is unsupported to exercise the JS fallback.
+    const supports = vi.spyOn(CSS, 'supports').mockReturnValue(false);
+    const box = screen.getByLabelText<HTMLTextAreaElement>('Review summary');
+    expect(box.classList.contains('autogrow')).toBe(true);
+    await user.type(box, '\nmore');
+    expect(box.style.height).toMatch(/px$/);
+    supports.mockRestore();
+
+    // Clicking Preview a second time closes the preview again.
+    await user.click(screen.getByRole('button', { name: 'Preview Review summary' }));
+    expect(screen.queryByLabelText('Review summary')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Preview Review summary' }));
+    expect(screen.getByLabelText('Review summary')).toBeTruthy();
+  });
+
+  it('shows consolidation progress and lets you skip to the unconsolidated preview', async () => {
+    let signal: AbortSignal | undefined;
+    const fetchMock = stubApi({
+      consolidate: (init) => {
+        signal = init.signal ?? undefined;
+        return new Promise(() => {}); // never finishes
+      },
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    expect(await screen.findByText(/Consolidating drafts with Claude/)).toBeTruthy();
+    expect(screen.getByText(/\ds/)).toBeTruthy(); // elapsed time
+
+    await user.click(screen.getByRole('button', { name: 'Skip: use unconsolidated preview' }));
+
+    expect(
+      (await screen.findByLabelText<HTMLTextAreaElement>('Comment on src/app.ts:2')).value,
+    ).toBe('why uppercse');
+    expect(signal?.aborted).toBe(true); // stops the agent on the server
+    expect(callsTo(fetchMock, '/api/sessions/1/post-preview', 'GET')).toHaveLength(1);
+  });
+
+  it('says which step failed when consolidation fails, and offers the unconsolidated preview', async () => {
+    let attempts = 0;
+    stubApi({
+      consolidate: async () => {
+        attempts++;
+        return Response.json(
+          { error: 'Consolidation failed: Timed out after 15 min' },
+          { status: 502 },
+        );
+      },
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Consolidation failed: Timed out after 15 min/,
+    );
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('alert');
+    expect(attempts).toBe(2);
+
+    await user.click(screen.getByRole('button', { name: 'Use unconsolidated preview' }));
+    expect(
+      (await screen.findByLabelText<HTMLTextAreaElement>('Comment on src/app.ts:2')).value,
+    ).toBe('why uppercse');
+  });
+
+  it('requires an explicit "post another review" once a review was posted for this session', async () => {
+    const fetchMock = stubApi({ previous: [posted] });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    expect(await screen.findByText(/A review was already posted for this session/)).toBeTruthy();
+    const postButton = screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' });
+    expect(postButton.disabled).toBe(true);
+
+    await user.click(screen.getByLabelText('Post another review'));
+    await user.click(postButton);
+
+    await screen.findByText(/Review posted/);
+    expect(sentJson(postCalls(fetchMock)[0])).toHaveProperty('another', true);
+  });
+
+  it('follows the reviewers live: no posting while any is still running', async () => {
+    stubApi();
+    const emit = stubEvents();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+
+    emit('runs', [run('working')]);
+    expect(screen.getByText(/Reviewers are still running/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review…' }).disabled).toBe(
+      true,
+    );
+
+    emit('run', run('done'));
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByLabelText('Review summary');
+
+    emit('run', run('working')); // a retry started after the preview opened
+    expect(screen.getByText(/Reviewers are still running/)).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' }).disabled).toBe(
+      true,
+    );
+
+    emit('run', run('error'));
+    expect(screen.queryByText(/Reviewers are still running/)).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' }).disabled).toBe(
+      false,
+    );
+  });
+
+  it('shows progress while posting and a clear error when GitHub rejects it, keeping the edits', async () => {
+    let fail!: () => void;
+    stubApi({
+      post: () =>
+        new Promise((resolve) => {
+          fail = () =>
+            resolve(
+              Response.json({ error: 'GitHub rejected the review: HTTP 422' }, { status: 502 }),
+            );
+        }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await user.type(await screen.findByLabelText('Review summary'), ' edited');
+
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+    expect(await screen.findByText('Posting review to GitHub')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' }).disabled).toBe(
+      true,
+    );
+
+    fail();
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Posting failed: GitHub rejected the review: HTTP 422/);
+    expect(screen.getByLabelText<HTMLTextAreaElement>('Review summary').value).toBe(
+      '**Comments outside the diff** edited',
+    );
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' }).disabled).toBe(
+      false,
+    );
+  });
+});

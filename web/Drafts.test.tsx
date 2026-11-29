@@ -1,0 +1,265 @@
+import { cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { type Draft, type LineRange, parseApiJson } from './api';
+import { SessionView } from './SessionView';
+
+// Monaco doesn't run in jsdom. The fake lets a test "select" lines and shows the decorations it was given.
+vi.mock('./DiffEditor', () => ({
+  DiffEditor: (p: { path: string; drafts?: Draft[]; onSelectLines?: (r: LineRange) => void }) => (
+    <div data-testid="diff-editor" data-path={p.path}>
+      <button onClick={() => p.onSelectLines?.({ line: 3, endLine: 5 })}>
+        select head lines 3-5
+      </button>
+      <button onClick={() => p.onSelectLines?.({ line: 9, endLine: 9 })}>click head line 9</button>
+      <ul aria-label="Decorations">
+        {p.drafts?.map((d) => (
+          <li key={d.id}>{`${d.line}-${d.endLine} ${d.onDiff ? 'on' : 'off'}`}</li>
+        ))}
+      </ul>
+    </div>
+  ),
+}));
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const session = {
+  id: 1,
+  repo: '/dev/other',
+  prNumber: 7,
+  title: 'Add feature',
+  baseSha: 'b'.repeat(40),
+  headSha: 'h'.repeat(40),
+  worktreePath: '/home/.review-boss/worktrees/other-7',
+  status: 'open' as const,
+  createdAt: '2026-11-28T12:00:00.000Z',
+  closedAt: null,
+  steps: [],
+  error: null,
+  worktreeOk: true,
+  kind: 'pr' as const,
+  rebase: null,
+  baseRef: null,
+  prUrl: null,
+};
+
+const files = [
+  {
+    path: 'src/app.ts',
+    oldPath: null,
+    status: 'modified',
+    additions: 5,
+    deletions: 2,
+    binary: false,
+    hunks: [{ oldStart: 1, oldLines: 5, newStart: 1, newLines: 6 }],
+  },
+  {
+    path: 'other.ts',
+    oldPath: null,
+    status: 'modified',
+    additions: 1,
+    deletions: 0,
+    binary: false,
+    hunks: [],
+  },
+];
+
+const draft = (over: Partial<Draft>): Draft => ({
+  id: 1,
+  sessionId: 1,
+  origin: 'user',
+  agentRunId: null,
+  findingId: null,
+  severity: null,
+  agentKey: null,
+  agentName: null,
+  state: 'accepted',
+  file: 'src/app.ts',
+  line: 1,
+  endLine: 1,
+  body: 'note',
+  suggestedFix: null,
+  anchoredSha: 'h'.repeat(40),
+  onDiff: true,
+  stale: false,
+  ...over,
+});
+
+// The JSON body the UI sent.
+function sentBody(init?: RequestInit): string {
+  if (typeof init?.body !== 'string') throw new TypeError('expected a JSON request body');
+  return init.body;
+}
+
+// A fake server holding drafts in memory. onDiff here is a stand-in: lines 1-6 count as on-diff.
+function stubApi(initial: Draft[] = []) {
+  let drafts = [...initial];
+  let nextId = 100;
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/sessions/1/files') return Response.json(files);
+    if (url.startsWith('/api/sessions/1/diff?path=')) {
+      const [, encoded = ''] = url.split('=', 2);
+      const path = decodeURIComponent(encoded);
+      return Response.json({ path, oldPath: null, base: 'a\n', head: 'b\n', binary: false });
+    }
+    const method = init?.method ?? 'GET';
+    if (url === '/api/sessions/1/drafts' && method === 'GET') return Response.json(drafts);
+    if (url === '/api/sessions/1/drafts' && method === 'POST') {
+      const b = parseApiJson<Pick<Draft, 'file' | 'line' | 'endLine' | 'body'>>(sentBody(init));
+      const d = draft({ id: nextId++, ...b, onDiff: b.endLine <= 6 });
+      drafts.push(d);
+      return Response.json(d);
+    }
+    const m = /^\/api\/sessions\/1\/drafts\/(\d+)$/.exec(url);
+    if (m && method === 'PATCH') {
+      const d = drafts.find((x) => x.id === Number(m[1]));
+      if (!d) throw new Error(`no draft ${url}`);
+      Object.assign(d, parseApiJson<Partial<Draft>>(sentBody(init)));
+      return Response.json(d);
+    }
+    if (m && method === 'DELETE') {
+      drafts = drafts.filter((x) => x.id !== Number(m[1]));
+      return new Response(null, { status: 204 });
+    }
+    return new Response('not found', { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+async function openFile(name: RegExp) {
+  const list = await screen.findByRole('list', { name: 'Changed files' });
+  await userEvent.click(within(list).getByRole('button', { name }));
+  return screen.findByTestId('diff-editor');
+}
+
+const queue = () => screen.getByRole('list', { name: 'Draft queue' });
+
+describe('draft comments', () => {
+  it('adds a comment on a selected range as an accepted draft and lists it in the queue', async () => {
+    const fetchMock = stubApi();
+    render(<SessionView session={session} onClosed={() => {}} />);
+    await openFile(/src\/app\.ts/);
+
+    await userEvent.click(screen.getByRole('button', { name: 'select head lines 3-5' }));
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Comment on src/app.ts:3–5' }),
+      'Extract this',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/drafts',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ file: 'src/app.ts', line: 3, endLine: 5, body: 'Extract this' }),
+      }),
+    );
+    const item = await within(queue()).findByRole('listitem');
+    expect(item.textContent).toContain('src/app.ts:3–5');
+    expect(item.textContent).toContain('accepted');
+    expect(item.textContent).toContain('on-diff');
+    expect(item.textContent).toContain('Extract this');
+    expect(screen.queryByRole('textbox', { name: /Comment on/ })).toBeNull();
+  });
+
+  it('says so when the drafts cannot be loaded', async () => {
+    const fetchMock = stubApi();
+    const ok = fetchMock.getMockImplementation();
+    if (!ok) throw new Error('stubApi set no implementation');
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      url === '/api/sessions/1/drafts'
+        ? Response.json({ error: 'No such session' }, { status: 404 })
+        : ok(url, init),
+    );
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    expect((await screen.findByText(/Could not load the drafts/)).textContent).toContain(
+      'No such session',
+    );
+  });
+
+  it('marks off-diff drafts in the queue', async () => {
+    stubApi([
+      draft({
+        id: 1,
+        file: 'other.ts',
+        line: 40,
+        endLine: 40,
+        onDiff: false,
+        body: 'unchanged code',
+      }),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const item = await within(await screen.findByRole('list', { name: 'Draft queue' })).findByRole(
+      'listitem',
+    );
+    expect(item.textContent).toContain('other.ts:40');
+    expect(item.textContent).toContain('off-diff');
+  });
+
+  it('shows the open file’s drafts as editor decorations', async () => {
+    stubApi([
+      draft({ id: 1, file: 'src/app.ts', line: 2, endLine: 4 }),
+      draft({ id: 2, file: 'other.ts', line: 7, endLine: 7, onDiff: false }),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const editor = await openFile(/src\/app\.ts/);
+    const decorations = within(editor).getByRole('list', { name: 'Decorations' });
+    expect(
+      within(decorations)
+        .getAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['2-4 on']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'click head line 9' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Comment on src/app.ts:9' }), 'later');
+    await userEvent.click(screen.getByRole('button', { name: 'Add comment' }));
+    await vi.waitFor(() =>
+      expect(
+        within(decorations)
+          .getAllByRole('listitem')
+          .map((li) => li.textContent),
+      ).toEqual(['2-4 on', '9-9 off']),
+    );
+  });
+
+  it('edits and deletes drafts from the queue', async () => {
+    const fetchMock = stubApi([
+      draft({ id: 1, body: 'first' }),
+      draft({ id: 2, line: 2, endLine: 2, body: 'second' }),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+    const [first, second] = await within(
+      await screen.findByRole('list', { name: 'Draft queue' }),
+    ).findAllByRole('listitem');
+    if (!first || !second) throw new Error('expected two drafts in the queue');
+
+    await userEvent.click(within(first).getByRole('button', { name: 'Edit' }));
+    const box = within(first).getByRole('textbox', { name: 'Edit draft' });
+    await userEvent.clear(box);
+    await userEvent.type(box, 'rewritten');
+    await userEvent.click(within(first).getByRole('button', { name: 'Save' }));
+    await userEvent.click(within(second).getByRole('button', { name: 'Delete' }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/drafts/1',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ body: 'rewritten' }),
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/drafts/2',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+    await vi.waitFor(() => expect(within(queue()).getAllByRole('listitem')).toHaveLength(1));
+    expect(within(queue()).getByRole('listitem').textContent).toContain('rewritten');
+  });
+});

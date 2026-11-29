@@ -1,0 +1,107 @@
+import { errorMessage } from '../../shared/errors';
+import {
+  GhPostError,
+  type GhReviewComment,
+  type GitHub,
+  type PrFilters,
+  type PrSummary,
+  type PullRequest,
+  type RepoRow,
+  type ReviewPayload,
+} from '../github';
+
+// An in-memory GitHub for tests: PRs, issues and review comments are plain fixture objects,
+// posted reviews are recorded, and `calls` lists every operation asked for (name + args).
+export interface FakeGitHub extends GitHub {
+  prs: Map<number, PullRequest>;
+  issues: Map<string, { title: string; body: string }>; // by URL
+  comments: Map<number, GhReviewComment[]>; // by PR number
+  posted: { number: number; review: ReviewPayload }[];
+  calls: { op: keyof GitHub; args: unknown[] }[];
+  // Answers postReview (default: a new review id + URL), or throws to make it fail.
+  postResult: (number: number) => { id: number; url: string };
+  // Makes the next calls of `op` fail with this error (until the key is deleted).
+  fail: Partial<Record<keyof GitHub, Error>>;
+}
+
+export const fakePr = (over: Partial<PullRequest> = {}): PullRequest => ({
+  number: 7,
+  title: 'Add feature',
+  author: 'octocat',
+  additions: 0,
+  deletions: 0,
+  changedFiles: 0,
+  isDraft: false,
+  baseRefName: 'main',
+  headSha: '',
+  body: '',
+  closingIssues: [],
+  ...over,
+});
+
+export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): FakeGitHub {
+  const [owner, name] = (opts.slug ?? 'acme/widgets').split('/', 2);
+  const gh: FakeGitHub = {
+    prs: new Map((opts.prs ?? [fakePr()]).map((p) => [p.number, p])),
+    issues: new Map(),
+    comments: new Map(),
+    posted: [],
+    calls: [],
+    fail: {},
+    postResult: (n) => ({
+      id: 1000 + gh.posted.length,
+      url: `https://github.com/${owner}/${name}/pull/${n}#pullrequestreview-${1000 + gh.posted.length}`,
+    }),
+    async slug(repo: RepoRow) {
+      record('slug', [repo.path]);
+      return `${owner}/${name}`;
+    },
+    async openPrs(repo: RepoRow, filters?: PrFilters): Promise<PrSummary[]> {
+      record('openPrs', [repo.path, filters]);
+      return Array.from(
+        gh.prs.values(),
+        ({ number, title, author, additions, deletions, changedFiles, isDraft }) => ({
+          number,
+          title,
+          author,
+          additions,
+          deletions,
+          changedFiles,
+          isDraft,
+        }),
+      );
+    },
+    async pr(repo: RepoRow, number: number) {
+      record('pr', [repo.path, number]);
+      const pr = gh.prs.get(number);
+      if (!pr) throw new Error(`no PR #${number}`);
+      return structuredClone(pr);
+    },
+    async issue(repo: RepoRow, url: string) {
+      record('issue', [repo.path, url]);
+      const issue = gh.issues.get(url);
+      if (!issue) throw new Error(`no issue ${url}`);
+      return issue;
+    },
+    async reviewComments(repo: RepoRow, number: number) {
+      record('reviewComments', [repo.path, number]);
+      return gh.comments.get(number) ?? [];
+    },
+    async postReview(repo: RepoRow, number: number, review: ReviewPayload) {
+      record('postReview', [repo.path, number]);
+      try {
+        const res = gh.postResult(number);
+        gh.posted.push({ number, review });
+        return res;
+      } catch (e) {
+        throw new GhPostError(errorMessage(e));
+      }
+    },
+  };
+  function record(op: keyof GitHub, args: unknown[]) {
+    gh.calls.push({ op, args });
+    const err = gh.fail[op];
+    if (err) throw err;
+  }
+  return gh;
+}

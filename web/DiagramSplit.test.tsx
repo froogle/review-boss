@@ -1,0 +1,369 @@
+import { act, cleanup, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { AgentRun, Diagram, LineRange } from './api';
+import { SessionView } from './SessionView';
+import { FakeEventSource } from './testing/fakeEventSource';
+import { stubReactFlowGlobals } from './testing/reactFlowGlobals';
+
+// Monaco doesn't run in jsdom: the fakes show what each editor was given.
+vi.mock('./DiffEditor', () => ({
+  DiffEditor: (p: { path: string; modified: string; revealLine?: number }) => (
+    <div data-testid="diff-editor" data-path={p.path} data-reveal-line={p.revealLine}>
+      {p.modified}
+    </div>
+  ),
+  CodeEditor: (p: { path: string; content: string; onSelectLines: (r: LineRange) => void }) => (
+    <div data-testid="code-editor" data-path={p.path}>
+      <pre>{p.content}</pre>
+      <button onClick={() => p.onSelectLines({ line: 2, endLine: 3 })}>select lines 2-3</button>
+    </div>
+  ),
+}));
+
+const session = {
+  id: 1,
+  repo: '/dev/widgets',
+  prNumber: 7,
+  title: 'Add feature',
+  baseSha: 'b'.repeat(40),
+  headSha: 'h'.repeat(40),
+  worktreePath: '/home/.review-boss/worktrees/widgets-7',
+  status: 'open' as const,
+  createdAt: '2026-11-28T12:00:00.000Z',
+  closedAt: null,
+  steps: [],
+  error: null,
+  worktreeOk: true,
+  kind: 'pr' as const,
+  rebase: null,
+  baseRef: null,
+  prUrl: null,
+};
+
+const changed = (path: string) => ({
+  path,
+  oldPath: null,
+  status: 'modified',
+  additions: 1,
+  deletions: 1,
+  binary: false,
+  hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 }],
+});
+const files = [changed('src/app.ts'), changed('src/routes.ts')];
+
+const graph: Diagram = {
+  nodes: [
+    // Changed node: two changed files plus one the PR didn't touch.
+    {
+      id: 'app',
+      label: 'App routes',
+      kind: 'controller',
+      files: ['src/app.ts', 'src/routes.ts', 'src/types.ts'],
+      changed: true,
+    },
+    { id: 'util', label: 'Util', kind: 'service', files: ['src/util.ts'], changed: false },
+  ],
+  edges: [{ from: 'app', to: 'util' }],
+};
+
+const cartographer: AgentRun = {
+  id: 4,
+  sessionId: 1,
+  agentKey: 'cartographer',
+  name: 'Cartographer',
+  model: 'sonnet',
+  status: 'done',
+  verdict: 'clean',
+  startedAt: '2026-11-28T12:00:00.000Z',
+  finishedAt: '2026-11-28T12:01:00.000Z',
+  inputTokens: 0,
+  outputTokens: 0,
+  costUsd: 0,
+  summary: null,
+  error: null,
+  findings: [],
+  rulesUsed: [],
+  rulesSent: [],
+  step: null,
+  extraInstructions: null,
+};
+
+let expandResult: () => Promise<Response>;
+
+// The JSON body of a request the UI sent.
+const jsonBody = (init: RequestInit | undefined): unknown => {
+  if (typeof init?.body !== 'string') throw new TypeError('expected a JSON request body');
+  return JSON.parse(init.body);
+};
+
+function stubApi() {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/sessions/1/files') return Response.json(files);
+    if (url === '/api/sessions/1/diagram')
+      return Response.json({
+        runId: 4,
+        createdAt: '2026-11-28T12:01:00.000Z',
+        layout: { positions: {}, layers: {}, groups: {} },
+        graph,
+      });
+    if (url === '/api/sessions/1/diagram/expand') return expandResult();
+    if (url.startsWith('/api/sessions/1/diff?path=')) {
+      const path = decodeURIComponent(url.split('=', 2)[1] ?? '');
+      return Response.json({
+        path,
+        oldPath: null,
+        base: 'old\n',
+        head: `head of ${path}\n`,
+        binary: false,
+      });
+    }
+    if (url.startsWith('/api/sessions/1/file?path=')) {
+      const path = decodeURIComponent(url.split('=', 2)[1] ?? '');
+      return Response.json({ path, content: `contents of ${path}\n`, binary: false });
+    }
+    const method = init?.method ?? 'GET';
+    if (url === '/api/sessions/1/drafts' && method === 'POST') {
+      const body = jsonBody(init);
+      if (typeof body !== 'object' || body === null)
+        throw new TypeError('draft body is not an object');
+      return Response.json({
+        id: 9,
+        sessionId: 1,
+        origin: 'user',
+        agentRunId: null,
+        findingId: null,
+        state: 'accepted',
+        suggestedFix: null,
+        anchoredSha: 'h'.repeat(40),
+        onDiff: false,
+        ...body,
+      });
+    }
+    if (url === '/api/sessions/1/drafts' || url === '/api/sessions/1/review-threads')
+      return Response.json([]);
+    return new Response('not found', { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+beforeEach(() => {
+  stubReactFlowGlobals();
+  FakeEventSource.instances = [];
+  vi.stubGlobal('EventSource', FakeEventSource);
+  expandResult = async () => new Response('not found', { status: 404 });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function showDiagram() {
+  const fetchMock = stubApi();
+  render(<SessionView session={session} onClosed={() => {}} />);
+  for (const es of FakeEventSource.instances) es.emit('runs', [cartographer]);
+  await screen.findByText('App routes', {}, { timeout: 5000 });
+  return fetchMock;
+}
+
+const openNode = (label: string) =>
+  userEvent.click(screen.getByRole('button', { name: `Open ${label}` }));
+const codePane = () => screen.getByRole('region', { name: /^Code of / });
+
+describe('diagram click-to-split (spec §7 Interaction)', () => {
+  it('opens a changed node as diffs of its changed files, one tab each, next to the diagram', async () => {
+    await showDiagram();
+
+    await openNode('App routes');
+
+    const pane = codePane();
+    expect(pane.getAttribute('aria-label')).toBe('Code of App routes');
+    const tabs = within(pane)
+      .getAllByRole('tab')
+      .map((t) => t.textContent);
+    expect(tabs).toEqual(['src/app.ts', 'src/routes.ts']);
+    expect((await within(pane).findByTestId('diff-editor')).dataset['path']).toBe('src/app.ts');
+    expect(screen.getByRole('region', { name: 'System diagram' })).toBeTruthy();
+
+    await userEvent.click(within(pane).getByRole('tab', { name: 'src/routes.ts' }));
+    await vi.waitFor(() =>
+      expect(within(pane).getByTestId('diff-editor').dataset['path']).toBe('src/routes.ts'),
+    );
+    expect(within(pane).getByTestId('diff-editor').textContent).toBe('head of src/routes.ts\n');
+  });
+
+  it('opens an unchanged node read-only, where a comment becomes an off-diff draft', async () => {
+    const fetchMock = await showDiagram();
+
+    await openNode('Util');
+
+    const pane = codePane();
+    const editor = await within(pane).findByTestId('code-editor');
+    expect(editor.dataset['path']).toBe('src/util.ts');
+    expect(editor.textContent).toContain('contents of src/util.ts');
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/sessions/1/file?path=${encodeURIComponent('src/util.ts')}`,
+      undefined,
+    );
+
+    await userEvent.click(within(pane).getByRole('button', { name: 'select lines 2-3' }));
+    await userEvent.type(
+      within(pane).getByRole('textbox', { name: 'Comment on src/util.ts:2–3' }),
+      'Why is this here?',
+    );
+    await userEvent.click(within(pane).getByRole('button', { name: 'Add comment' }));
+
+    const post = fetchMock.mock.calls.find(
+      ([u, i]) => u === '/api/sessions/1/drafts' && i?.method === 'POST',
+    );
+    if (!post) throw new Error('no draft was posted');
+    expect(jsonBody(post[1])).toEqual({
+      file: 'src/util.ts',
+      line: 2,
+      endLine: 3,
+      body: 'Why is this here?',
+    });
+    const item = await within(screen.getByRole('list', { name: 'Draft queue' })).findByRole(
+      'listitem',
+    );
+    expect(item.textContent).toContain('off-diff');
+  });
+
+  it('closing the split returns to the full diagram', async () => {
+    await showDiagram();
+    await openNode('Util');
+    await userEvent.click(within(codePane()).getByRole('button', { name: 'Close code view' }));
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: /^Code of / })).toBeNull());
+    expect(screen.getByRole('region', { name: 'System diagram' })).toBeTruthy();
+
+    await openNode('Util');
+    await userEvent.keyboard('{Escape}');
+    await vi.waitFor(() => expect(screen.queryByRole('region', { name: /^Code of / })).toBeNull());
+  });
+
+  it("opening another node swaps the open pane's files", async () => {
+    await showDiagram();
+    await openNode('Util');
+    await openNode('App routes');
+    expect(codePane().getAttribute('aria-label')).toBe('Code of App routes');
+    expect(
+      within(codePane())
+        .getAllByRole('tab')
+        .map((t) => t.textContent),
+    ).toEqual(['src/app.ts', 'src/routes.ts']);
+  });
+
+  it('the pane can be resized from its left edge with the keyboard too, and remembers the width', async () => {
+    localStorage.removeItem('review-boss.codePaneWidth');
+    await showDiagram();
+    await openNode('Util');
+    const handle = within(codePane()).getByRole('separator', { name: 'Resize code view' });
+    handle.focus();
+    await userEvent.keyboard('{ArrowLeft}{ArrowLeft}');
+    const wide = Number(handle.getAttribute('aria-valuenow'));
+    await userEvent.keyboard('{ArrowRight}');
+    expect(Number(handle.getAttribute('aria-valuenow'))).toBe(wide - 32);
+    expect(codePane().style.width).toBe(`${wide - 32}px`);
+    expect(localStorage.getItem('review-boss.codePaneWidth')).toBe(String(wide - 32));
+  });
+});
+
+describe('findings on a node (#22)', () => {
+  it("the popover's Go to code opens the finding's file at its line, without opening the node", async () => {
+    stubApi();
+    render(<SessionView session={session} onClosed={() => {}} />);
+    const security: AgentRun = {
+      ...cartographer,
+      id: 5,
+      agentKey: 'security',
+      name: 'Security',
+      verdict: 'blocker',
+      findings: [
+        {
+          id: 31,
+          severity: 'major',
+          file: 'src/routes.ts',
+          line: 42,
+          endLine: null,
+          title: 'Open redirect',
+          body: 'b',
+          suggestedFix: null,
+        },
+      ],
+    };
+    for (const es of FakeEventSource.instances) es.emit('runs', [cartographer, security]);
+    await screen.findByText('App routes', {}, { timeout: 5000 });
+
+    const node = screen.getByText('App routes').closest<HTMLElement>('.react-flow__node');
+    if (!node) throw new Error('App routes is not in a diagram node');
+    await userEvent.click(within(node).getByRole('button', { name: /1 finding/ }));
+    expect(screen.queryByRole('region', { name: /^Code of / })).toBeNull();
+    const list = screen.getByRole('list', { name: 'Findings in App routes' });
+    await userEvent.click(within(list).getByRole('button', { name: 'Go to code' }));
+
+    const pane = codePane();
+    expect(pane.getAttribute('aria-label')).toBe('Code of src/routes.ts');
+    const editor = await within(pane).findByTestId('diff-editor');
+    expect(editor.dataset['path']).toBe('src/routes.ts');
+    expect(editor.dataset['revealLine']).toBe('42');
+    expect(screen.queryByRole('list', { name: 'Findings in App routes' })).toBeNull();
+  });
+});
+
+describe('expanding a node (spec §7)', () => {
+  it('shows progress while the neighbours are found, then adds them to the diagram', async () => {
+    let resolve!: (r: Response) => void;
+    expandResult = () => new Promise((r) => (resolve = r));
+    const fetchMock = await showDiagram();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand neighbours of Util' }));
+
+    const progress = screen.getByRole('status');
+    expect(progress.textContent).toMatch(/Finding neighbours of Util/);
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Expand neighbours of Util' }).disabled,
+    ).toBe(true);
+    const call = fetchMock.mock.calls.find(([u]) => u === '/api/sessions/1/diagram/expand');
+    if (!call) throw new Error('the node was not expanded');
+    expect(jsonBody(call[1])).toEqual({ nodeId: 'util' });
+
+    const grown: Diagram = {
+      nodes: [
+        ...graph.nodes,
+        { id: 'cache', label: 'Cache', kind: 'db', files: [], changed: false },
+      ],
+      edges: [...graph.edges, { from: 'util', to: 'cache' }],
+    };
+    await act(async () =>
+      resolve(
+        Response.json({
+          runId: 4,
+          createdAt: '2026-11-28T12:01:00.000Z',
+          layout: { positions: {}, layers: {}, groups: {} },
+          graph: grown,
+        }),
+      ),
+    );
+
+    expect(await screen.findByText('Cache', {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText(/Finding neighbours of Util/)).toBeNull();
+  });
+
+  it('says which node failed to expand and why', async () => {
+    expandResult = async () =>
+      Response.json({ error: 'Expanding failed: Timed out' }, { status: 502 });
+    await showDiagram();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand neighbours of Util' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Could not expand Util/);
+    expect(alert.textContent).toMatch(/Timed out/);
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Expand neighbours of Util' }).disabled,
+    ).toBe(false);
+  });
+});

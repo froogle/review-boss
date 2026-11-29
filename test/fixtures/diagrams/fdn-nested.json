@@ -1,0 +1,480 @@
+{
+ "version": 3,
+ "layers": [
+  {
+   "id": "views",
+   "label": "Views & Components"
+  },
+  {
+   "id": "controllers",
+   "label": "Controllers"
+  },
+  {
+   "id": "domain",
+   "label": "Domain services"
+  },
+  {
+   "id": "models",
+   "label": "Models"
+  },
+  {
+   "id": "external",
+   "label": "External"
+  },
+  {
+   "id": "config",
+   "label": "Config & i18n"
+  }
+ ],
+ "groups": [
+  {
+   "id": "logistics-ui",
+   "label": "Logistics UI",
+   "layer": "views"
+  },
+  {
+   "id": "fdn-show-page",
+   "label": "FDN show page",
+   "layer": "views",
+   "parent": "logistics-ui"
+  },
+  {
+   "id": "fdn-parcels",
+   "label": "Parcels table",
+   "layer": "views",
+   "parent": "fdn-show-page"
+  },
+  {
+   "id": "fdn-index-page",
+   "label": "FDN index page",
+   "layer": "views",
+   "parent": "logistics-ui"
+  },
+  {
+   "id": "fdn-ctrl",
+   "label": "FDN controllers",
+   "layer": "controllers"
+  },
+  {
+   "id": "shipping-services",
+   "label": "Shipping services",
+   "layer": "domain"
+  },
+  {
+   "id": "fdn-show",
+   "label": "FDN show",
+   "layer": "domain",
+   "parent": "shipping-services"
+  },
+  {
+   "id": "shipco",
+   "label": "Shipco",
+   "layer": "domain",
+   "parent": "shipping-services"
+  },
+  {
+   "id": "fdn-records",
+   "label": "FDN records",
+   "layer": "models"
+  },
+  {
+   "id": "shipping-records",
+   "label": "Parcels & customers",
+   "layer": "models"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "fdn-controller",
+   "label": "FDN Controller (logistics)",
+   "kind": "controller",
+   "files": [
+    "packs/logistics_ui/app/controllers/logistics_ui/freight_delivery_notes_controller.rb"
+   ],
+   "changed": true,
+   "layer": "controllers",
+   "group": "fdn-ctrl"
+  },
+  {
+   "id": "customer-fdn-controller",
+   "label": "Customer FDN Controller",
+   "kind": "controller",
+   "files": [
+    "packs/logistics_ui/app/controllers/logistics_ui/customers/freight_delivery_notes_controller.rb"
+   ],
+   "changed": true,
+   "layer": "controllers",
+   "group": "fdn-ctrl"
+  },
+  {
+   "id": "fdn-show-views",
+   "label": "FDN Show Views",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/views/logistics_ui/freight_delivery_notes/show_view.rb",
+    "packs/logistics_ui/app/views/logistics_ui/customers/freight_delivery_notes/show_view.rb"
+   ],
+   "changed": false,
+   "layer": "views",
+   "group": "fdn-show-page"
+  },
+  {
+   "id": "fdn-show-panel",
+   "label": "FDN Show Panel (header/nav)",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/show_panel.rb",
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/show_content.rb"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-show-page"
+  },
+  {
+   "id": "fdn-list-context",
+   "label": "FDN List Context (path helpers)",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/list_context.rb"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-index-page"
+  },
+  {
+   "id": "fdn-index-views",
+   "label": "FDN Index Views",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/views/logistics_ui/freight_delivery_notes/index_view.rb",
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/table.rb"
+   ],
+   "changed": false,
+   "layer": "views",
+   "group": "fdn-index-page"
+  },
+  {
+   "id": "fdn-parcels-table",
+   "label": "FDN Parcels Table",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/parcels.rb"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "inspection-codes",
+   "label": "InspectionCodes (code popovers)",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/inspection_codes.rb"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "parcel-status-badge",
+   "label": "ParcelStatusBadge",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/parcel_status_badge.rb"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "fdn-parcel-breakdown",
+   "label": "FDN Parcel Breakdown (expanded row)",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/freight_delivery_notes/parcel_breakdown.rb"
+   ],
+   "changed": false,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "stimulus-table",
+   "label": "row-expand Stimulus controller",
+   "kind": "ui",
+   "files": [
+    "app/javascript/controllers/row_expand_controller.js"
+   ],
+   "changed": true,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "locales",
+   "label": "Locales (i18n)",
+   "kind": "ui",
+   "files": [
+    "config/locales/en.yml",
+    "config/locales/de.yml",
+    "config/locales/fr.yml",
+    "config/locales/it.yml",
+    "config/locales/nl.yml"
+   ],
+   "changed": true,
+   "layer": "config"
+  },
+  {
+   "id": "parcel-status-colors",
+   "label": "Carrier Parcel Shipco StatusColors",
+   "kind": "ui",
+   "files": [
+    "packs/logistics_ui/app/components/logistics_ui/carrier_parcels/shipco/status_colors.rb"
+   ],
+   "changed": false,
+   "layer": "views",
+   "group": "fdn-parcels"
+  },
+  {
+   "id": "shipco-code-descriptions",
+   "label": "Shipco CodeDescriptions",
+   "kind": "model",
+   "files": [
+    "app/services/shipco/code_descriptions.rb"
+   ],
+   "changed": false,
+   "layer": "domain",
+   "group": "shipco"
+  },
+  {
+   "id": "fdn-show-details",
+   "label": "FDN ShowDetails",
+   "kind": "service",
+   "files": [
+    "app/models/freight_delivery_note/show_details.rb"
+   ],
+   "changed": true,
+   "layer": "domain",
+   "group": "fdn-show"
+  },
+  {
+   "id": "fdn-show-navigator",
+   "label": "FDN ShowNavigator",
+   "kind": "service",
+   "files": [
+    "app/models/freight_delivery_note/show_navigator.rb"
+   ],
+   "changed": false,
+   "layer": "domain",
+   "group": "fdn-show"
+  },
+  {
+   "id": "fdn-model",
+   "label": "FreightDeliveryNote",
+   "kind": "model",
+   "files": [
+    "app/models/freight_delivery_note.rb"
+   ],
+   "changed": false,
+   "layer": "models",
+   "group": "fdn-records"
+  },
+  {
+   "id": "fdn-parcel-model",
+   "label": "FreightDeliveryNoteParcel",
+   "kind": "model",
+   "files": [
+    "app/models/freight_delivery_note_parcel.rb",
+    "app/models/fdn_parcel_adjustment.rb",
+    "app/models/fdn_parcel_provider.rb"
+   ],
+   "changed": true,
+   "layer": "models",
+   "group": "fdn-records"
+  },
+  {
+   "id": "carrier-parcel",
+   "label": "Carrier Parcel & Submissions",
+   "kind": "model",
+   "files": [
+    "app/models/carrier_parcel.rb",
+    "app/models/carrier_parcel_submission.rb"
+   ],
+   "changed": false,
+   "layer": "models",
+   "group": "shipping-records"
+  },
+  {
+   "id": "customer",
+   "label": "Customer",
+   "kind": "model",
+   "files": [
+    "app/models/customer.rb"
+   ],
+   "changed": false,
+   "layer": "models",
+   "group": "shipping-records"
+  },
+  {
+   "id": "wui",
+   "label": "WUI Component Library",
+   "kind": "external",
+   "files": [],
+   "changed": false,
+   "layer": "external"
+  }
+ ],
+ "edges": [
+  {
+   "from": "fdn-controller",
+   "to": "fdn-show-details",
+   "label": "builds details"
+  },
+  {
+   "from": "customer-fdn-controller",
+   "to": "fdn-show-details",
+   "label": "builds details"
+  },
+  {
+   "from": "fdn-controller",
+   "to": "fdn-show-navigator",
+   "label": "prev/next"
+  },
+  {
+   "from": "customer-fdn-controller",
+   "to": "fdn-show-navigator",
+   "label": "prev/next"
+  },
+  {
+   "from": "fdn-controller",
+   "to": "fdn-show-views",
+   "label": "renders"
+  },
+  {
+   "from": "customer-fdn-controller",
+   "to": "fdn-show-views",
+   "label": "renders"
+  },
+  {
+   "from": "fdn-show-views",
+   "to": "fdn-show-panel"
+  },
+  {
+   "from": "fdn-show-panel",
+   "to": "fdn-parcels-table",
+   "label": "renders"
+  },
+  {
+   "from": "fdn-show-panel",
+   "to": "fdn-list-context",
+   "label": "nav paths"
+  },
+  {
+   "from": "fdn-index-views",
+   "to": "fdn-list-context",
+   "label": "detail paths"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "fdn-show-details",
+   "label": "parcels, carrier_parcel_for"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "inspection-codes",
+   "label": "codes column"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "parcel-status-badge",
+   "label": "status column"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "fdn-parcel-breakdown",
+   "label": "expand row"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "stimulus-table",
+   "label": "row click toggle"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "fdn-parcel-model",
+   "label": "rendering provider"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "wui",
+   "label": "WUI::Table"
+  },
+  {
+   "from": "fdn-parcels-table",
+   "to": "locales",
+   "label": "labels"
+  },
+  {
+   "from": "inspection-codes",
+   "to": "shipco-code-descriptions",
+   "label": "code explanations"
+  },
+  {
+   "from": "inspection-codes",
+   "to": "wui",
+   "label": "WUI::Popover"
+  },
+  {
+   "from": "parcel-status-badge",
+   "to": "carrier-parcel",
+   "label": "live status"
+  },
+  {
+   "from": "parcel-status-badge",
+   "to": "parcel-status-colors",
+   "label": "badge colour"
+  },
+  {
+   "from": "parcel-status-badge",
+   "to": "fdn-parcel-model",
+   "label": "inferred status"
+  },
+  {
+   "from": "parcel-status-badge",
+   "to": "locales",
+   "label": "labels"
+  },
+  {
+   "from": "parcel-status-badge",
+   "to": "wui",
+   "label": "WUI::Badge"
+  },
+  {
+   "from": "fdn-show-details",
+   "to": "fdn-model"
+  },
+  {
+   "from": "fdn-show-details",
+   "to": "fdn-parcel-model",
+   "label": "loads parcels"
+  },
+  {
+   "from": "fdn-show-details",
+   "to": "carrier-parcel",
+   "label": "match by control number"
+  },
+  {
+   "from": "fdn-show-details",
+   "to": "customer",
+   "label": "tenant scope"
+  },
+  {
+   "from": "fdn-model",
+   "to": "fdn-parcel-model",
+   "label": "has many"
+  },
+  {
+   "from": "fdn-parcel-model",
+   "to": "carrier-parcel",
+   "label": "submission"
+  }
+ ]
+}

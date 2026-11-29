@@ -1,0 +1,9 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["web/smoke/monaco.tsx", "scripts/*.{ts,mjs}"],
+  "project": ["server/**/*.ts", "web/**/*.{ts,tsx}", "scripts/**/*.{ts,mjs}", "!web/dist/**"],
+  "ignoreExportsUsedInFile": {
+    "interface": true,
+    "type": true
+  }
+}

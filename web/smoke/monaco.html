@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>monaco smoke</title>
+    <script>
+      document.documentElement.dataset.theme =
+        new URLSearchParams(location.search).get('theme') || 'navy';
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./monaco.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+node_modules/
+web/dist/
+.claude/worktrees/
+coverage/
+reports/
+.claude/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3

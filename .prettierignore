@@ -1,0 +1,15 @@
+# Generated and third-party output
+node_modules/
+web/dist/
+coverage/
+reports/
+package-lock.json
+
+# Recorded agent transcripts and diagram fixtures replayed byte-for-byte by tests
+test/fixtures/
+
+# Local agent state, not project source
+.claude/
+
+# Bundled reviewer rule packs: read at runtime and sent to agents verbatim
+server/review/default-rules/

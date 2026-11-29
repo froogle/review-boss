@@ -1,0 +1,24 @@
+/* Draft decorations in the head editor: on-diff drafts amber, off-diff grey (tokens in web/styles.css). */
+.rb-draft-on {
+  background: color-mix(in srgb, var(--draft-on) 15%, transparent);
+}
+.rb-draft-off {
+  background: color-mix(in srgb, var(--draft-off) 15%, transparent);
+}
+.rb-draft-on-gutter {
+  background: var(--draft-on);
+  width: 4px !important;
+  margin-left: 2px;
+}
+.rb-draft-off-gutter {
+  background: var(--draft-off);
+  width: 4px !important;
+  margin-left: 2px;
+}
+/* The current draft (selected in the diagram, the queue, the margin or here): a stronger wash and an outline. */
+.rb-draft-current {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 var(--accent),
+    inset 0 -1px 0 var(--accent);
+}

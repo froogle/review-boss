@@ -1,0 +1,213 @@
+import { type CSSProperties, type JSX, type Ref, useEffect, useRef, useState } from 'react';
+
+import type { Draft, LineRange } from './api';
+import { DraftControls } from './DraftControls';
+import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
+import { Chevron, Location, OpenInCodeView, ReviewCardHead, splitTitle } from './ReviewCard';
+import { useReviewFocus } from './reviewFocus';
+import { useSessionWords } from './sessionWords';
+
+export function CommentForm({
+  file,
+  range,
+  onSubmit,
+}: {
+  file: string;
+  range: LineRange;
+  onSubmit: (body: string) => Promise<void>;
+}): JSX.Element {
+  const [body, setBody] = useState('');
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSubmit(body);
+      }}
+    >
+      <textarea
+        aria-label={`Comment on ${where(file, range)}`}
+        value={body}
+        onChange={(e) => setBody(e.target.value)}
+      />
+      <button type="submit" disabled={!body.trim()}>
+        Add comment
+      </button>
+    </form>
+  );
+}
+
+// The first card of the draft under root, matched by its data-draft-id.
+export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefined {
+  return [...root.querySelectorAll<HTMLElement>('[data-draft-id]')].find(
+    (card) => card.dataset['draftId'] === String(id),
+  );
+}
+
+// Undecided suggestions first (blockers first), then your own drafts; decided suggestions are
+// folded away under "Decided (N)" (#41). The current draft (spec §9 selection sync) is
+// highlighted and scrolled into view whenever it changes.
+export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
+  const focus = useReviewFocus();
+  const current = focus?.current ?? null;
+  const { undecided, yours, decided } = queueOrder(drafts.drafts);
+  const posting = postableCount(drafts.drafts);
+  const words = useSessionWords();
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (current === null || !panel.current) return;
+    // jsdom has no matchMedia.
+    const reduce =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    draftCardIn(panel.current, current)?.scrollIntoView({
+      block: 'nearest',
+      behavior: reduce ? 'auto' : 'smooth',
+    });
+  }, [current]);
+  const card = (d: Draft) => (
+    <DraftCard
+      key={d.id}
+      draft={d}
+      drafts={drafts}
+      current={d.id === current}
+      onSelect={focus ? (x) => focus.jumpTo(x.file, x.line, { draftId: x.id }) : undefined}
+    />
+  );
+  return (
+    <section ref={panel} className="panel">
+      <h2>Drafts</h2>
+      <p className="muted">
+        {posting} of {drafts.drafts.length} drafts will be {words.published}
+      </p>
+      {drafts.loadError !== null && (
+        <p role="alert">Could not load the drafts: {drafts.loadError}</p>
+      )}
+      {undecided.length === 0 && decided.length > 0 && (
+        <p role="status" className="all-reviewed">
+          All suggestions reviewed
+        </p>
+      )}
+      <ul aria-label="Draft queue" className="rows review-cards">
+        {undecided.map(card)}
+        {yours.map(card)}
+      </ul>
+      {decided.length > 0 && (
+        // Folded by default; open while one of them is current.
+        <details
+          className="decided-drafts"
+          aria-label={`Decided (${decided.length})`}
+          open={decided.some((d) => d.id === current) || undefined}
+        >
+          <summary>Decided ({decided.length})</summary>
+          <ul aria-label="Decided drafts" className="rows review-cards">
+            {decided.map(card)}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
+// One draft: severity (or "yours"), title, where it goes, body, fix and actions. Used by the
+// queue and the full-screen code view's margin. Clicking the card (not one of its controls)
+// selects it; `collapsed` leaves out the body and actions (the margin's non-current cards).
+// `inCodeView`: already in the code view, so the card doesn't offer to open it again.
+export function DraftCard({
+  draft: d,
+  drafts,
+  current = false,
+  collapsed = false,
+  inCodeView = false,
+  onSelect,
+  cardRef,
+  style,
+}: {
+  draft: Draft;
+  drafts: DraftsApi;
+  current?: boolean;
+  collapsed?: boolean;
+  inCodeView?: boolean;
+  onSelect?: ((d: Draft) => void) | undefined;
+  cardRef?: Ref<HTMLLIElement> | undefined;
+  style?: CSSProperties | undefined;
+}): JSX.Element {
+  const title = splitTitle(d.body).title;
+  const words = useSessionWords();
+  // A decided suggestion is one line (#41) until its row is clicked open.
+  const [open, setOpen] = useState(false);
+  const rolled = isDecided(d) && !open;
+  const chevron = isDecided(d) ? (
+    <Chevron open={open} onToggle={() => setOpen(!open)} label={title ?? where(d.file, d)} />
+  ) : undefined;
+  const badge = <DraftBadge draft={d} />;
+  const sev = d.severity ? ` sev-${d.severity}` : '';
+  const excerpt = d.body.trim().split('\n', 1)[0] ?? '';
+  return (
+    <li
+      ref={cardRef}
+      style={style}
+      data-draft-id={d.id}
+      tabIndex={-1}
+      aria-current={current || undefined}
+      className={`review-card accent-left draft-${d.state}${sev}${current ? ' current' : ''}${onSelect || rolled ? ' selectable' : ''}${rolled ? ' rolled' : ''}`}
+      onClick={(e) => {
+        // The file:line chip selects too; other buttons, links and edit boxes do their own thing.
+        if (
+          e.target instanceof Element &&
+          e.target.closest('a, textarea, input, button:not(.location)')
+        ) {
+          return;
+        }
+        if (rolled) setOpen(true);
+        onSelect?.(d);
+      }}
+    >
+      {rolled ? (
+        <>
+          <ReviewCardHead badge={badge} title={title ?? excerpt} state={d.state} after={chevron} />
+          <Location file={d.file} range={d} draftRef={{ draftId: d.id }} />
+        </>
+      ) : (
+        <>
+          <ReviewCardHead badge={badge} title={title} state={d.state} after={chevron} />
+          <DraftMeta draft={d} inCodeView={inCodeView} />
+          {d.stale && (
+            <p role="status">
+              Lines changed in {words.newWork}, so this draft won’t be {words.published}. Comment on
+              the new lines instead.
+            </p>
+          )}
+          {collapsed ? (
+            (title ?? '') === '' && <p className="review-card-excerpt">{excerpt}</p>
+          ) : (
+            <DraftControls draft={d} drafts={drafts} />
+          )}
+        </>
+      )}
+    </li>
+  );
+}
+
+// The draft's severity, or "yours" for one the user wrote.
+function DraftBadge({ draft: d }: { draft: Draft }) {
+  return d.severity ? (
+    <span className={`badge badge-solid sev-${d.severity}`}>{d.severity}</span>
+  ) : (
+    <span className="badge origin-you">yours</span>
+  );
+}
+
+// Where the draft goes (and the way into the code view there), who wrote it, and whether it is
+// on the diff.
+function DraftMeta({ draft: d, inCodeView }: { draft: Draft; inCodeView: boolean }) {
+  return (
+    <div className="review-card-meta">
+      <Location file={d.file} range={d} draftRef={{ draftId: d.id }} />
+      {!inCodeView && <OpenInCodeView file={d.file} line={d.line} draftRef={{ draftId: d.id }} />}
+      <span className="muted">{d.origin === 'agent' ? (d.agentName ?? 'agent') : 'you'}</span>
+      <span className={`badge ${d.onDiff ? 'on-diff' : 'off-diff'}`}>
+        {d.onDiff ? 'on-diff' : 'off-diff'}
+      </span>
+    </div>
+  );
+}
