@@ -98,6 +98,19 @@ describe('NodeChat', () => {
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 
+  it('disables the input and Send while a question runs, and enables the input again after the answer', async () => {
+    const s = streamed();
+    stubServer([], s.response);
+    show();
+    await ask('Busy?');
+    expect(input()).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    s.push({ answer: 'Done.' });
+    s.end();
+    expect(await screen.findByText('Done.')).toBeTruthy();
+    expect(input()).toHaveProperty('disabled', false);
+  });
+
   it('stops a running question: aborts the request and puts the text back', async () => {
     const s = streamed();
     const posts = stubServer([], s.response);
@@ -109,6 +122,7 @@ describe('NodeChat', () => {
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(input().value).toBe('Too slow?');
+    expect(input()).toHaveProperty('disabled', false);
   });
 
   it('shows an error with a Retry that sends the same question again', async () => {
@@ -120,6 +134,7 @@ describe('NodeChat', () => {
     first.push({ error: 'Timed out' });
     first.end();
     expect((await screen.findByRole('alert')).textContent).toMatch('Timed out');
+    expect(input()).toHaveProperty('disabled', false);
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
     second.push({ answer: 'Because.' });

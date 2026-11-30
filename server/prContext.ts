@@ -44,8 +44,10 @@ export async function prContext(
   return { description, diff };
 }
 
-// PR-author text between the fence tags, renamed inside so it can't close the fence early.
+// PR-author text between the fence tags, renamed inside (in any case) so it can't open or close
+// a fence.
+const FENCE_IN_TEXT = new RegExp(FENCE, 'gi');
 export const fenced = (untrusted: string): string =>
   `<${FENCE}>
-${untrusted.replaceAll(FENCE, 'untrusted_pr_content')}
+${untrusted.replaceAll(FENCE_IN_TEXT, 'untrusted_pr_content')}
 </${FENCE}>`;

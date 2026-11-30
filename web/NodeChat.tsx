@@ -28,6 +28,7 @@ export function NodeChat({
   const [asking, setAsking] = useState<Asking | null>(null);
   const [text, setText] = useState('');
   const running = useRef<AbortController | null>(null);
+  const busy = asking?.kind === 'loading'; // one question at a time (#43)
 
   useEffect(() => {
     let live = true;
@@ -112,7 +113,7 @@ export function NodeChat({
         onSubmit={(e) => {
           e.preventDefault();
           const question = text.trim();
-          if (question === '' || asking?.kind === 'loading') return;
+          if (question === '' || busy) return;
           setText('');
           send(question);
         }}
@@ -121,9 +122,10 @@ export function NodeChat({
           aria-label={`Ask about ${label}`}
           placeholder="What it does, how it talks to its neighbours, what could break…"
           value={text}
+          disabled={busy}
           onChange={(e) => setText(e.target.value)}
         />
-        <button type="submit" disabled={asking?.kind === 'loading' || text.trim() === ''}>
+        <button type="submit" disabled={busy || text.trim() === ''}>
           Send
         </button>
       </form>

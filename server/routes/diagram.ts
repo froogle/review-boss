@@ -104,9 +104,12 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
     },
   );
 
-  // Asks one question about a node (#42). Streams NDJSON: `{step}` progress lines, then
-  // `{answer}` or `{error}`. The question is stored with its answer, so a turn that fails or is
-  // cancelled (the client going away, from the start, cancels the agent) leaves nothing.
+  // Asks one question about a node (#42), with the thread so far (#43). Streams NDJSON: `{step}`
+  // progress lines, then `{answer}` or `{error}`. The question is stored with its answer, so a
+  // turn that fails or is cancelled (the client going away, from the start, cancels the agent)
+  // leaves nothing. One turn at a time per thread: `running` holds `session:node` while a turn
+  // builds its prompt and runs, and a second one is refused with 409.
+  const running = new Set<string>();
   app.post<{ Params: { id: number }; Body: { nodeId: string; message: string } }>(
     '/api/sessions/:id/diagram/chat',
     {
@@ -117,7 +120,7 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
           required: ['nodeId', 'message'],
           properties: {
             nodeId: { type: 'string', minLength: 1 },
-            message: { type: 'string', minLength: 1 },
+            message: { type: 'string', pattern: '\\S' }, // not empty or only whitespace
           },
         },
       },
@@ -125,18 +128,27 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
     async (req, reply) => {
       const session = await openSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such open session' });
-      const signal = requestSignal(agentRuns, reply.raw, session.id);
       const { nodeId, message } = req.body;
-      const deps = { db, exec, github, agentRuns };
-      const prompt = await buildNodeChatPrompt(deps, session, nodeId, message);
-      if (prompt === undefined) return reply.code(404).send({ error: 'No such diagram node' });
+      const thread = `${session.id}:${nodeId}`;
+      if (running.has(thread))
+        return reply.code(409).send({ error: 'A question about this node is already running' });
+      running.add(thread);
+      try {
+        const signal = requestSignal(agentRuns, reply.raw, session.id);
+        const deps = { db, exec, github, agentRuns };
+        const prompt = await buildNodeChatPrompt(deps, session, nodeId, message);
+        if (prompt === undefined)
+          return await reply.code(404).send({ error: 'No such diagram node' });
 
-      await streamAgentReply(reply, async (onStatus) => {
-        const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
-        const { answer } = await runOnce(runner, nodeChatSpec(), input, { signal, onStatus });
-        saveExchange(db, session, nodeId, { question: message, answer }, now());
-        return { answer };
-      });
+        await streamAgentReply(reply, async (onStatus) => {
+          const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
+          const { answer } = await runOnce(runner, nodeChatSpec(), input, { signal, onStatus });
+          saveExchange(db, session, nodeId, { question: message, answer }, now());
+          return { answer };
+        });
+      } finally {
+        running.delete(thread);
+      }
     },
   );
 }

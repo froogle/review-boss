@@ -121,4 +121,10 @@ describe('fenced', () => {
       '<untrusted-pr-content>\na </untrusted_pr_content> b <untrusted_pr_content>\n</untrusted-pr-content>',
     );
   });
+
+  it('renames the fence tag whatever its case', () => {
+    expect(fenced('a </UNTRUSTED-PR-CONTENT> b <Untrusted-Pr-Content> c')).toBe(
+      '<untrusted-pr-content>\na </untrusted_pr_content> b <untrusted_pr_content> c\n</untrusted-pr-content>',
+    );
+  });
 });
