@@ -287,6 +287,9 @@ describe('SystemDiagram', () => {
       onDiff: true,
       stale: false,
       githubCommentId: null,
+      duplicateOfDraftId: null,
+      duplicateOfThreadId: null,
+      duplicateOf: null,
     });
 
     it("marks a node with its worst severity and a count per severity, keeping 'changed' visible", async () => {

@@ -20,7 +20,12 @@ export interface ReviewContext {
   rules: DiscoveredRules;
   threads: ReviewThread[]; // existing GitHub review threads, so covered points aren't re-raised
   priorDrafts: Draft[]; // the PR history's accepted, discarded and posted drafts (#21)
+  // The session's agent drafts the user restored from suppressed (#22): kept as not-duplicates.
+  restoredDrafts: Draft[];
 }
+
+// The states of a prior issue (#21); suggested and suppressed drafts were never decided.
+const PRIOR_STATES = new Set<Draft['state']>(['accepted', 'discarded', 'posted']);
 
 // `config`: the repo config, already parsed (see ReviewPlan).
 export async function gatherContext(
@@ -42,7 +47,14 @@ export async function gatherContext(
   );
   const rules = await discoverRules(exec, session.worktreePath, session.baseSha, changedPaths);
   const diff = await reviewDiff(range, largePrOptions(config));
-  const priorDrafts = listPrHistory(db, session.id).filter((d) => d.state !== 'suggested');
+  const history = listPrHistory(db, session.id);
+  const priorDrafts = history.filter((d) => PRIOR_STATES.has(d.state));
+  const restoredDrafts = history.filter(
+    (d) =>
+      d.sessionId === session.id &&
+      d.state === 'suggested' &&
+      (d.duplicateOfDraftId !== null || d.duplicateOfThreadId !== null),
+  );
   // A local session (#32) has no PR: no description, linked issues or GitHub threads.
   if (session.kind === 'local') {
     return {
@@ -51,6 +63,7 @@ export async function gatherContext(
       linkedIssues: [],
       threads: [],
       priorDrafts,
+      restoredDrafts,
       diff,
       rules,
     };
@@ -79,6 +92,7 @@ export async function gatherContext(
   return {
     threads,
     priorDrafts,
+    restoredDrafts,
     title: pr.title,
     body: pr.body,
     linkedIssues,
@@ -169,14 +183,11 @@ const FENCE = 'untrusted-pr-content';
 // point is fine, fixed or deferred). A posted draft whose thread is listed is left out: the thread
 // says the same and has the replies.
 function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
-  const threadIds = new Set(threads.map((t) => String(t.id)));
   const items = [
-    ...priorDrafts
-      .filter((d) => d.githubCommentId === null || !threadIds.has(d.githubCommentId))
-      .map(
-        (d) =>
-          `- ${span(d.file, d.line, d.endLine)} (${d.state}, at ${d.anchoredSha.slice(0, 7)}): ${firstLine(d.body)}`,
-      ),
+    ...standingDrafts(priorDrafts, threads).map(
+      (d) =>
+        `- ${span(d.file, d.line, d.endLine)} (${d.state}, at ${d.anchoredSha.slice(0, 7)}): ${firstLine(d.body)}`,
+    ),
     ...threads.map((t) => {
       const where = `${span(t.path, t.startLine ?? t.line, t.line)} (GitHub thread${t.outdated ? ', outdated' : ''})`;
       const [root = '', ...replies] = t.comments.map(
@@ -188,10 +199,17 @@ function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
   return items.length > 0 ? items.join('\n') : '(none)';
 }
 
+// The prior drafts that stand for themselves: a posted draft whose GitHub thread is listed is left
+// out, since the thread says the same (#21, and the matching agent's candidates, #22).
+export function standingDrafts(priorDrafts: Draft[], threads: ReviewThread[]): Draft[] {
+  const threadIds = new Set(threads.map((t) => String(t.id)));
+  return priorDrafts.filter((d) => d.githubCommentId === null || !threadIds.has(d.githubCommentId));
+}
+
 // A whole reply, its later lines indented to sit under its list item.
 const indented = (text: string) => text.trim().replaceAll(/\n(?=.)/g, '\n    ');
 
-const span = (file: string, line: number, end: number) =>
+export const span = (file: string, line: number, end: number): string =>
   end === line ? `${file}:${line}` : `${file}:${line}-${end}`;
 
 // A short description: the first line of content (not a quote of an earlier comment or a code

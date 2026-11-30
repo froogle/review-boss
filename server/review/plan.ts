@@ -1,7 +1,9 @@
 import type { AgentSpec } from '../agents/runner';
 import type { Db } from '../db';
+import type { Draft } from '../drafts';
 import type { Exec } from '../exec';
 import type { GitHub } from '../github';
+import type { ReviewThread } from '../reviewThreads';
 import { reviewSubject, type Session } from '../session';
 import {
   CARTOGRAPHER,
@@ -39,6 +41,15 @@ export interface Brief<T> {
   config: ReviewerConfig | undefined; // the agent's entry in the repo config
   spec: AgentSpec<T>; // with that entry applied
   prompt: string;
+  // The PR history as it stood before the run (#22): what the matching agent checks findings against.
+  prior: PriorIssues;
+}
+
+// Prior issues (#21) and the drafts the user restored from suppressed (#22).
+export interface PriorIssues {
+  drafts: Draft[];
+  threads: ReviewThread[];
+  restored: Draft[];
 }
 
 // A review of a session at its base..head: the agents that apply, the repo config, and the
@@ -127,6 +138,7 @@ export async function reviewPlan(
       config: config.config.reviewers[agent.key],
       spec: specOf(started(agent).agent),
       prompt: buildPrompt(ctx, session, agent.key, task),
+      prior: { drafts: ctx.priorDrafts, threads: ctx.threads, restored: ctx.restoredDrafts },
     };
   }
   function promptView(key: string): PromptView | undefined {

@@ -79,6 +79,9 @@ const draft = (over: Partial<Draft>): Draft => ({
   onDiff: true,
   stale: false,
   githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  duplicateOf: null,
   ...over,
 });
 
@@ -471,6 +474,31 @@ describe('jump to code', () => {
 });
 
 // #41: decided drafts roll up so the next suggestion is the next thing to look at.
+describe('a suppressed finding in the detail view (#22)', () => {
+  it('rolls up marked suppressed and, opened, offers only Restore', async () => {
+    const { fetchMock } = stubApi([
+      draft({ state: 'suppressed', duplicateOfThreadId: '11' }),
+      ...runDrafts().slice(1),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+    const view = await openDetail();
+    const card = (await within(view).findByText('SQL injection')).closest<HTMLElement>('article');
+    if (!card) throw new Error('no finding card');
+    await vi.waitFor(() => expect(card.textContent).toContain('suppressed'));
+    expect(card.textContent).not.toContain('Bind it.');
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Expand SQL injection' }));
+    expect(
+      within(card).queryAllByRole('button', { name: /^(Accept|Discard|Edit|Undo|Delete)$/ }),
+    ).toEqual([]);
+    await userEvent.click(within(card).getByRole('button', { name: 'Restore' }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/drafts/1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ state: 'suggested' }) }),
+    );
+  });
+});
+
 describe('rolling up decided drafts', () => {
   const decided = () => screen.getByRole<HTMLDetailsElement>('group', { name: /^Decided/ });
   const rowOf = (el: HTMLElement, text: string) =>

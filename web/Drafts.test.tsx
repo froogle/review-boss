@@ -87,6 +87,9 @@ const draft = (over: Partial<Draft>): Draft => ({
   onDiff: true,
   stale: false,
   githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  duplicateOf: null,
   ...over,
 });
 
@@ -414,5 +417,168 @@ describe('draft comments', () => {
     );
     await vi.waitFor(() => expect(within(queue()).getAllByRole('listitem')).toHaveLength(1));
     expect(within(queue()).getByRole('listitem').textContent).toContain('rewritten');
+  });
+});
+
+describe('suppressed drafts (#22)', () => {
+  const agent = {
+    origin: 'agent' as const,
+    agentRunId: 1,
+    agentKey: 'security',
+    agentName: 'Security',
+  };
+  // Fresh each time: the stub server changes the drafts it is given.
+  const repeats = (): Draft[] => [
+    draft({
+      ...agent,
+      id: 1,
+      severity: 'major',
+      state: 'suppressed',
+      line: 2,
+      endLine: 2,
+      body: '**SQL injection again**\n\nStill concatenated.',
+      duplicateOfDraftId: 9,
+      duplicateOf: {
+        kind: 'draft',
+        id: 9,
+        state: 'discarded',
+        file: 'src/app.ts',
+        line: 3,
+        endLine: 4,
+        body: '**SQL injection**\n\nConcatenated name.',
+        earlierSession: true,
+      },
+    }),
+    draft({
+      ...agent,
+      id: 2,
+      severity: 'minor',
+      state: 'suppressed',
+      line: 5,
+      endLine: 5,
+      body: '**Bind parameters**\n\nUse them.',
+      duplicateOfThreadId: '11',
+      duplicateOf: {
+        kind: 'thread',
+        id: '11',
+        path: 'src/app.ts',
+        line: 5,
+        startLine: null,
+        author: 'alice',
+        body: 'Use bind parameters here.\n\nMore.',
+        url: 'https://github.com/t/11',
+      },
+    }),
+    draft({
+      ...agent,
+      id: 3,
+      severity: 'nit',
+      state: 'suppressed',
+      line: 6,
+      endLine: 6,
+      body: '**Gone**\n\nIts original was deleted.',
+      duplicateOfDraftId: 8,
+      duplicateOf: { kind: 'missing', what: 'draft' },
+    }),
+  ];
+  const suppressedGroup = () =>
+    screen.findByRole<HTMLDetailsElement>('group', { name: '3 suppressed' });
+
+  it('folds suppressed drafts into a collapsed "N suppressed" group, out of the queue and counts', async () => {
+    stubApi([draft({ id: 4, body: 'mine' }), ...repeats()]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const group = await suppressedGroup();
+    expect(group.open).toBe(false);
+    expect(within(group).getByText('3 suppressed').tagName).toBe('SUMMARY');
+    expect(screen.getByText(/drafts will be posted/).textContent).toBe(
+      '1 of 1 drafts will be posted',
+    );
+    expect(
+      within(queue())
+        .getAllByRole('listitem')
+        .map((c) => c.textContent),
+    ).toEqual([expect.stringContaining('mine')]);
+  });
+
+  it('shows each suppressed draft beside what it duplicates', async () => {
+    stubApi(repeats());
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const group = await suppressedGroup();
+    await userEvent.click(within(group).getByText('3 suppressed'));
+    const items = within(group).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    const [fromDraft, fromThread, missing] = items;
+    if (!fromDraft || !fromThread || !missing) throw new Error('expected three items');
+    expect(fromDraft.textContent).toContain('SQL injection again');
+    expect(fromDraft.textContent).toContain('src/app.ts:2');
+    expect(fromDraft.textContent).toContain('Duplicate of');
+    expect(fromDraft.textContent).toContain('src/app.ts:3–4');
+    expect(fromDraft.textContent).toContain('discarded');
+    expect(fromDraft.textContent).toContain('SQL injection');
+    expect(fromDraft.textContent).toContain('earlier session');
+    expect(fromDraft.textContent).not.toContain('Concatenated name.');
+    expect(fromThread.textContent).toContain('Bind parameters');
+    expect(fromThread.textContent).toContain('alice');
+    expect(fromThread.textContent).toContain('Use bind parameters here.');
+    expect(fromThread.textContent).not.toContain('More.');
+    expect(
+      within(fromThread)
+        .getByRole('link', { name: /GitHub thread/ })
+        .getAttribute('href'),
+    ).toBe('https://github.com/t/11');
+    expect(missing.textContent).toContain('a draft that has since been deleted');
+  });
+
+  it('restores a suppressed draft into the queue as a suggestion', async () => {
+    const fetchMock = stubApi(repeats());
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const group = await suppressedGroup();
+    await userEvent.click(within(group).getByText('3 suppressed'));
+    const [first] = within(group).getAllByRole('listitem');
+    if (!first) throw new Error('expected an item');
+    await userEvent.click(within(first).getByRole('button', { name: 'Restore' }));
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/drafts/1',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ state: 'suggested' }) }),
+    );
+    await vi.waitFor(() =>
+      expect(within(queue()).getByRole('listitem').textContent).toContain('SQL injection again'),
+    );
+    expect(screen.getByRole('group', { name: '2 suppressed' })).toBeTruthy();
+  });
+
+  it('says so when a restore fails, keeping the draft suppressed', async () => {
+    const fetchMock = stubApi(repeats());
+    const ok = fetchMock.getMockImplementation();
+    if (!ok) throw new Error('stubApi set no implementation');
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === 'PATCH'
+        ? Response.json({ error: 'Restore this draft first' }, { status: 409 })
+        : ok(url, init),
+    );
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const group = await suppressedGroup();
+    await userEvent.click(within(group).getByText('3 suppressed'));
+    const [first] = within(group).getAllByRole('listitem');
+    if (!first) throw new Error('expected an item');
+    await userEvent.click(within(first).getByRole('button', { name: 'Restore' }));
+
+    expect((await within(first).findByRole('alert')).textContent).toContain(
+      'Restore this draft first',
+    );
+    expect(screen.getByRole('group', { name: '3 suppressed' })).toBeTruthy();
+  });
+
+  it('shows no suppressed group when nothing was suppressed', async () => {
+    stubApi([draft({ id: 4, body: 'mine' })]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    await within(await screen.findByRole('list', { name: 'Draft queue' })).findByRole('listitem');
+    expect(screen.queryByRole('group', { name: /suppressed/ })).toBeNull();
   });
 });

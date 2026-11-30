@@ -1,5 +1,6 @@
 import { type CSSProperties, type JSX, type Ref, useEffect, useRef, useState } from 'react';
 
+import { errorMessage } from '../shared/errors';
 import type { Draft, LineRange } from './api';
 import { DraftControls } from './DraftControls';
 import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
@@ -116,9 +117,90 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
           </ul>
         </details>
       )}
+      {drafts.suppressed.length > 0 && (
+        // Repeats of prior issues (#22): folded away, each beside what it repeats.
+        <details className="decided-drafts" aria-label={`${drafts.suppressed.length} suppressed`}>
+          <summary>{drafts.suppressed.length} suppressed</summary>
+          <ul aria-label="Suppressed drafts" className="rows review-cards">
+            {drafts.suppressed.map((d) => (
+              <SuppressedDraft key={d.id} draft={d} restore={drafts.restore} />
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
+
+// A finding the matching agent judged a repeat (#22), beside what it repeats, with Restore.
+function SuppressedDraft({
+  draft: d,
+  restore,
+}: {
+  draft: Draft;
+  restore: (id: number) => Promise<void>;
+}): JSX.Element {
+  const [error, setError] = useState<string | null>(null);
+  const title = splitTitle(d.body).title ?? firstLine(d.body);
+  const sev = d.severity ? ` sev-${d.severity}` : '';
+  return (
+    <li className={`review-card accent-left draft-suppressed${sev}`}>
+      <ReviewCardHead badge={<DraftBadge draft={d} />} title={title} state={d.state} />
+      <div className="review-card-meta">
+        <span>{where(d.file, d)}</span>
+        <span className="muted">{d.agentName ?? 'agent'}</span>
+      </div>
+      <p>
+        <span className="muted">Duplicate of </span>
+        <DuplicateTarget draft={d} />
+      </p>
+      <button
+        className="btn-subtle"
+        onClick={() => {
+          setError(null);
+          restore(d.id).catch((e: unknown) => setError(errorMessage(e)));
+        }}
+      >
+        Restore
+      </button>
+      {error !== null && <p role="alert">Could not restore: {error}</p>}
+    </li>
+  );
+}
+
+// What a suppressed draft repeats: a prior draft, a GitHub thread's root comment, or one gone.
+function DuplicateTarget({ draft: d }: { draft: Draft }): JSX.Element {
+  const of = d.duplicateOf;
+  if (!of || of.kind === 'missing')
+    return of?.what === 'thread' ? (
+      <span>a GitHub thread no longer on the PR</span>
+    ) : (
+      <span>a draft that has since been deleted</span>
+    );
+  if (of.kind === 'thread')
+    return (
+      <span>
+        <a href={of.url} target="_blank" rel="noreferrer">
+          GitHub thread
+        </a>{' '}
+        on {where(of.path, { line: of.startLine ?? of.line, endLine: of.line })} by {of.author}:{' '}
+        {firstLine(of.body)}
+      </span>
+    );
+  return (
+    <span>
+      {where(of.file, of)} <span className="badge">{of.state}</span>{' '}
+      {splitTitle(of.body).title ?? firstLine(of.body)}
+      {of.earlierSession && <span className="muted"> (earlier session)</span>}
+    </span>
+  );
+}
+
+const firstLine = (text: string): string =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l !== '') ?? '';
 
 // One draft: severity (or "yours"), title, where it goes, body, fix and actions. Used by the
 // queue and the full-screen code view's margin. Clicking the card (not one of its controls)

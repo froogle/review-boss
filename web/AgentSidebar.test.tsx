@@ -134,6 +134,25 @@ describe('agent sidebar', () => {
     expect(screen.getAllByRole('article')).toHaveLength(1);
   });
 
+  it('warns on a finished card when its duplicate check failed, without Retry (#22)', () => {
+    render(<AgentSidebar sessionId={1} />);
+    const note = 'Duplicate check failed, so every finding was kept as a suggestion: Timed out';
+    FakeEventSource.at(0).emit('runs', [{ ...run, status: 'done', verdict: 'clean', error: note }]);
+
+    expect(card().classList).toContain('status-pass');
+    const warning = within(card()).getByText(note);
+    expect(warning.className).toContain('card-warning');
+    expect(warning.getAttribute('title')).toBe(note);
+    expect(within(card()).queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  it('shows no warning on a finished card without one', () => {
+    render(<AgentSidebar sessionId={1} />);
+    FakeEventSource.at(0).emit('runs', [{ ...run, status: 'done', verdict: 'clean' }]);
+
+    expect(card().querySelector('.card-warning')).toBeNull();
+  });
+
   it('shows Domain without domain rules in grey, never green, saying why', () => {
     render(<AgentSidebar sessionId={1} />);
     const summary =

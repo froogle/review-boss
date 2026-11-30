@@ -74,6 +74,9 @@ describe('drafts', () => {
       onDiff: true,
       stale: false,
       githubCommentId: null,
+      duplicateOfDraftId: null,
+      duplicateOfThreadId: null,
+      duplicateOf: null,
     };
     expect(res.json()).toEqual(draft);
     expect(await listDrafts()).toEqual([draft]);

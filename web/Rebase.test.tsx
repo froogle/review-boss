@@ -83,6 +83,9 @@ const draft = (over: Partial<Draft>): Draft => ({
   onDiff: true,
   stale: false,
   githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  duplicateOf: null,
   ...over,
 });
 

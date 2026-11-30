@@ -129,9 +129,11 @@ export class RunDriver {
     );
   }
 
-  finish(): void {
+  // `note`: what went wrong in a run that still finished, e.g. a failed duplicate check (#22).
+  finish(note: string | null = null): void {
     this.update(
-      `status = 'done', error = NULL, finished_at = ?`,
+      `status = 'done', error = ?, finished_at = ?`,
+      note,
       this.control.deps.now().toISOString(),
     );
   }

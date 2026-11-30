@@ -35,6 +35,16 @@ export function DraftControls({ draft, drafts }: { draft: Draft; drafts: DraftsA
     </>
   );
   if (draft.state === 'posted') return content;
+  // A repeat of a prior issue (#22) only becomes a suggestion again before anything else.
+  if (draft.state === 'suppressed')
+    return (
+      <>
+        {content}
+        <div className="review-card-actions">
+          <ActionButton onClick={() => drafts.restore(draft.id)}>Restore</ActionButton>
+        </div>
+      </>
+    );
   return (
     <>
       {content}

@@ -1,6 +1,6 @@
 // The session's draft queue (spec §9): the drafts loaded from the server and kept in sync, and
 // the order the queue shows them in. The components that render it are in Drafts.tsx.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { del, type Draft, getJson, type LineRange, patchJson, postJson } from './api';
@@ -10,7 +10,9 @@ export const where = (file: string, { line, endLine }: LineRange): string =>
   endLine === line ? `${file}:${line}` : `${file}:${line}–${endLine}`;
 
 export interface DraftsApi {
-  drafts: Draft[];
+  drafts: Draft[]; // every draft but the suppressed ones, which are kept apart (#22)
+  suppressed: Draft[]; // findings the matching agent judged repeats of a prior issue
+  restore: (id: number) => Promise<void>; // a suppressed draft becomes a suggestion
   loadError: string | null;
   reload: () => void;
   add: (file: string, range: LineRange, body: string) => Promise<void>;
@@ -22,7 +24,9 @@ export interface DraftsApi {
 // The session's draft queue (spec §9), loaded once (and on `reload`) and kept in sync with each
 // change. A finished run has just added its suggested drafts, so every `done` run event reloads.
 export function useDrafts(sessionId: number): DraftsApi {
-  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [all, setDrafts] = useState<Draft[]>([]);
+  const drafts = useMemo(() => all.filter((d) => d.state !== 'suppressed'), [all]);
+  const suppressed = useMemo(() => all.filter((d) => d.state === 'suppressed'), [all]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const base = `/api/sessions/${sessionId}/drafts`;
 
@@ -54,6 +58,8 @@ export function useDrafts(sessionId: number): DraftsApi {
 
   return {
     drafts,
+    suppressed,
+    restore: (id: number) => setState(id, 'suggested'),
     loadError,
     reload,
     async add(file: string, range: LineRange, body: string) {

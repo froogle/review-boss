@@ -1,10 +1,13 @@
 import type { Db } from './db';
 import type { Hunk } from './diff';
+import { getReviewThreads } from './reviewThreads';
 
 // One entry in the draft comment queue (spec §9). Lines are head-side line numbers at
 // `anchoredSha`. Only `accepted` drafts get posted; `onDiff` decides inline comment vs
 // a `path:line` entry in the review summary. Once its review is posted a draft is `posted` (#20):
-// it is never sent again or changed.
+// it is never sent again or changed. A finding the matching agent judged a repeat of a prior issue
+// is `suppressed` (#22), linked to the draft or GitHub thread it repeats; Restore makes it
+// `suggested` and keeps the link, which marks it as one the user restored.
 export interface Draft {
   id: number;
   sessionId: number;
@@ -13,7 +16,7 @@ export interface Draft {
   findingId: number | null; // the agent finding it came from, for agent drafts
   severity: 'blocker' | 'major' | 'minor' | 'nit' | null; // that finding's severity; null for your drafts
   agentKey: string | null; // the agent whose run made it, for agent drafts
-  state: 'suggested' | 'accepted' | 'discarded' | 'posted';
+  state: 'suggested' | 'accepted' | 'discarded' | 'posted' | 'suppressed';
   file: string;
   line: number;
   endLine: number;
@@ -26,16 +29,55 @@ export interface Draft {
   // The GitHub comment a posted draft became (its 64-bit id, as text); null when unposted or when
   // it went in the review summary.
   githubCommentId: string | null;
+  // What a suppressed (or restored) draft repeats: a prior draft (any session of the PR), or a
+  // GitHub thread by its root comment's id (as text, like githubCommentId). At most one is set.
+  duplicateOfDraftId: number | null;
+  duplicateOfThreadId: string | null;
 }
 
-// A draft as the API sends it, with the name of the agent that suggested it.
-export type DraftView = Draft & { agentName: string | null };
+// What a suppressed draft repeats, as the drafts panel shows it beside it (#22). `missing`: the
+// draft was deleted, or the thread is no longer on the PR.
+export type Duplicate =
+  | {
+      kind: 'draft';
+      id: number;
+      state: Draft['state'];
+      file: string;
+      line: number;
+      endLine: number;
+      body: string;
+      earlierSession: boolean; // in another session of the PR (e.g. a closed one)
+    }
+  | {
+      kind: 'thread';
+      id: string;
+      path: string;
+      line: number;
+      startLine: number | null;
+      author: string;
+      body: string; // the root comment's
+      url: string;
+    }
+  | { kind: 'missing'; what: 'draft' | 'thread' };
+
+// A draft as the API sends it, with the name of the agent that suggested it and, when suppressed,
+// what it repeats.
+export type DraftView = Draft & { agentName: string | null; duplicateOf: Duplicate | null };
 
 export type NewDraft = Omit<
   Draft,
-  'id' | 'findingId' | 'severity' | 'agentKey' | 'stale' | 'githubCommentId'
+  | 'id'
+  | 'findingId'
+  | 'severity'
+  | 'agentKey'
+  | 'stale'
+  | 'githubCommentId'
+  | 'duplicateOfDraftId'
+  | 'duplicateOfThreadId'
 > & {
   findingId?: number | null;
+  duplicateOfDraftId?: number | null;
+  duplicateOfThreadId?: string | null;
 };
 
 // GitHub accepts a (multi-line) inline comment only when both ends sit in the same hunk.
@@ -48,6 +90,8 @@ const SELECT = `SELECT drafts.id, drafts.session_id AS sessionId, drafts.origin,
   drafts.line, drafts.end_line AS endLine, drafts.body, drafts.suggested_fix AS suggestedFix,
   drafts.anchored_sha AS anchoredSha, drafts.on_diff AS onDiff,
   CAST(drafts.github_comment_id AS TEXT) AS githubCommentId,
+  drafts.duplicate_of_draft_id AS duplicateOfDraftId,
+  CAST(drafts.duplicate_of_thread_id AS TEXT) AS duplicateOfThreadId,
   drafts.anchored_sha != (SELECT head_sha FROM sessions WHERE sessions.id = drafts.session_id) AS stale
   FROM drafts LEFT JOIN agent_runs ON agent_runs.id = drafts.agent_run_id
   LEFT JOIN findings ON findings.id = drafts.finding_id`;
@@ -89,7 +133,8 @@ export function addDraft(db: Db, d: NewDraft): Draft {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO drafts (session_id, origin, agent_run_id, finding_id, state, file, line, end_line, body,
-         suggested_fix, anchored_sha, on_diff) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         suggested_fix, anchored_sha, on_diff, duplicate_of_draft_id, duplicate_of_thread_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       d.sessionId,
@@ -104,6 +149,8 @@ export function addDraft(db: Db, d: NewDraft): Draft {
       d.suggestedFix,
       d.anchoredSha,
       d.onDiff ? 1 : 0,
+      d.duplicateOfDraftId ?? null,
+      d.duplicateOfThreadId ?? null,
     );
   const draft = getDraft(db, d.sessionId, Number(lastInsertRowid));
   if (!draft) throw new Error('The draft just added could not be read back');
@@ -153,4 +200,42 @@ export function setDraftState(
     id,
   );
   return getDraft(db, sessionId, id);
+}
+
+// What a suppressed draft repeats (#22); null for any other draft. The linked draft is read by id
+// alone (it may be in another session of the PR); the thread from the draft's session's copy.
+export function describeDuplicate(db: Db, d: Draft): Duplicate | null {
+  if (d.state !== 'suppressed') return null;
+  if (d.duplicateOfDraftId !== null) {
+    const row = db
+      .prepare<[number], Row>(`${SELECT} WHERE drafts.id = ?`)
+      .get(d.duplicateOfDraftId);
+    if (!row) return { kind: 'missing', what: 'draft' };
+    const { id, sessionId, state, file, line, endLine, body } = row;
+    return {
+      kind: 'draft',
+      id,
+      state,
+      file,
+      line,
+      endLine,
+      body,
+      earlierSession: sessionId !== d.sessionId,
+    };
+  }
+  const thread = getReviewThreads(db, d.sessionId).find(
+    (t) => String(t.id) === d.duplicateOfThreadId,
+  );
+  const root = thread?.comments[0];
+  if (!thread || !root) return { kind: 'missing', what: 'thread' };
+  return {
+    kind: 'thread',
+    id: String(thread.id),
+    path: thread.path,
+    line: thread.line,
+    startLine: thread.startLine,
+    author: root.author,
+    body: root.body,
+    url: root.url,
+  };
 }

@@ -1,4 +1,4 @@
-import { type JSX, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type JSX, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import {
@@ -165,13 +165,18 @@ function SessionMain({
     },
     [files, open],
   );
+  // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
+  const diagramDrafts = useMemo(
+    () => [...drafts.drafts, ...drafts.suppressed],
+    [drafts.drafts, drafts.suppressed],
+  );
   return (
     <main className={`session-main${code ? ' split' : ''}${full && code ? ' full' : ''}`}>
       <SystemDiagram
         sessionId={sessionId}
         openNodeId={code?.nodeId ?? null}
         onOpenNode={openNode}
-        drafts={drafts.drafts}
+        drafts={diagramDrafts}
       />
       {code && (
         <CodePane sessionId={sessionId} files={files ?? []} threads={threads} drafts={drafts} />

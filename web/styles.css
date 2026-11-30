@@ -651,6 +651,10 @@ button.card:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A note on a finished run, e.g. its duplicate check failed (#22). */
+.card-sub.card-warning {
+  color: var(--status-working);
+}
 
 /* Small pill. Colour it with a status-* / sev-* / on-diff / off-diff class. */
 .badge {

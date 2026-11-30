@@ -37,7 +37,8 @@ const DiagramCanvas = lazy(() =>
 // run over the session's SSE stream: progress while it maps, then the stored diagram.
 // Clicking a node opens it (`onOpenNode`); each node can be expanded to pull in its neighbours.
 // Nodes are marked with the reviewers' findings in their files (live from the same stream),
-// minus `drafts` the user discarded; each finding opens its line (reviewFocus.tsx).
+// minus `drafts` the user discarded or that were suppressed (#22); each finding opens its line
+// (reviewFocus.tsx).
 export function SystemDiagram({
   sessionId,
   openNodeId = null,

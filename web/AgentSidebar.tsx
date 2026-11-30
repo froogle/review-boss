@@ -202,6 +202,12 @@ function AgentCard({
             {run.error}
           </span>
         )}
+        {/* A run that finished with a note, e.g. its duplicate check failed (#22). */}
+        {run.status === 'done' && run.error !== null && run.error !== '' && (
+          <span className="card-sub card-warning" title={run.error}>
+            {run.error}
+          </span>
+        )}
         {run.status === 'working' && (
           <OpenInTerminal sessionId={run.sessionId} agentKey={run.agentKey} />
         )}
