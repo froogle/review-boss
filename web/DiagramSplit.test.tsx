@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AgentRun, Diagram, LineRange } from './api';
+import type { AgentRun, ChatTurn, Diagram, LineRange } from './api';
 import { SessionView } from './SessionView';
 import { FakeEventSource } from './testing/fakeEventSource';
 import { stubReactFlowGlobals } from './testing/reactFlowGlobals';
@@ -93,7 +93,9 @@ const cartographer: AgentRun = {
 let expandResult: () => Promise<Response>;
 // The list of nodes with a chat thread (#45), and the answer to each chat question.
 let chatList: () => Promise<Response>;
-let chatAnswer: () => Response;
+let chatAnswer: (init: RequestInit) => Response;
+// Each node's stored chat thread, as the thread GET returns it.
+let chatThreads: Map<string, ChatTurn[]>;
 
 // The JSON body of a request the UI sent.
 const jsonBody = (init: RequestInit | undefined): unknown => {
@@ -112,12 +114,13 @@ function stubApi() {
         graph,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
-    if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST') return chatAnswer();
+    if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST') return chatAnswer(init);
     if (url === '/api/sessions/1/diagram/chat') return chatList();
-    if (url === '/api/sessions/1/diagram/chat/app' && init?.method === 'DELETE')
+    const chatNode = /^\/api\/sessions\/1\/diagram\/chat\/(\w+)$/.exec(url)?.[1];
+    if (chatNode !== undefined && init?.method === 'DELETE')
       return new Response(null, { status: 204 });
-    if (url === '/api/sessions/1/diagram/chat/app')
-      return Response.json({ turns: [], headSha: 'h'.repeat(40) });
+    if (chatNode !== undefined)
+      return Response.json({ turns: chatThreads.get(chatNode) ?? [], headSha: 'h'.repeat(40) });
     if (url.startsWith('/api/sessions/1/diff?path=')) {
       const path = decodeURIComponent(url.split('=', 2)[1] ?? '');
       return Response.json({
@@ -166,6 +169,7 @@ beforeEach(() => {
   expandResult = async () => new Response('not found', { status: 404 });
   chatList = async () => Response.json({ nodeIds: [] });
   chatAnswer = () => new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
+  chatThreads = new Map();
 });
 
 afterEach(() => {
@@ -501,5 +505,147 @@ describe('chatting about a node (#42)', () => {
     const pane = codePane();
     expect(within(pane).queryByRole('tab', { name: 'Chat' })).toBeNull();
     expect((await within(pane).findByTestId('diff-editor')).dataset['path']).toBe('src/app.ts');
+  });
+});
+
+// Each chat question waits until the test answers it; the answer is then stored in the node's
+// thread, as the server does. Returns the node's question: its request signal and `answer`.
+function heldAnswers() {
+  const held = new Map<string, { signal: AbortSignal; answer: (text: string) => void }>();
+  chatAnswer = (init) => {
+    const body = jsonBody(init);
+    if (typeof body !== 'object' || body === null || !('nodeId' in body) || !('message' in body))
+      throw new TypeError('expected a chat question');
+    if (!init.signal) throw new TypeError('expected a request signal');
+    const nodeId = String(body.nodeId);
+    const question = String(body.message);
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const response = new Response(new ReadableStream<Uint8Array>({ start: (c) => (stream = c) }));
+    held.set(nodeId, {
+      signal: init.signal,
+      answer: (text) => {
+        const at = '2026-11-30T10:00:00.000Z';
+        const head = 'h'.repeat(40);
+        chatThreads.set(nodeId, [
+          ...(chatThreads.get(nodeId) ?? []),
+          { role: 'user', text: question, headSha: head, createdAt: at },
+          { role: 'assistant', text, headSha: head, createdAt: at },
+        ]);
+        stream.enqueue(new TextEncoder().encode(`${JSON.stringify({ answer: text })}\n`));
+        stream.close();
+      },
+    });
+    return response;
+  };
+  return (nodeId: string) => {
+    const question = held.get(nodeId);
+    if (!question) throw new Error(`no question about ${nodeId}`);
+    return question;
+  };
+}
+
+const answer = (question: { answer: (text: string) => void }, text: string) =>
+  act(async () => question.answer(text));
+const stopShown = () => within(codePane()).findByRole('button', { name: 'Stop' });
+
+describe('chat turns outlive the Chat tab (integration B1)', () => {
+  it('keeps a turn running while a file tab is shown, and shows its answer back on the Chat tab', async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    const pane = await askAbout('App routes', 'Why?');
+    await stopShown();
+
+    await userEvent.click(within(pane).getByRole('tab', { name: 'src/routes.ts' }));
+    expect(await within(pane).findByTestId('diff-editor')).toBeTruthy();
+    expect(asked('app').signal.aborted).toBe(false);
+
+    await userEvent.click(within(pane).getByRole('tab', { name: 'Chat' }));
+    await stopShown();
+    expect(within(pane).getByText('Why?')).toBeTruthy();
+    expect(within(pane).getByRole('status').textContent).toMatch(/Sending/);
+
+    await answer(asked('app'), 'Because.');
+    expect(await within(pane).findByText('Because.')).toBeTruthy();
+    expect(within(pane).queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+
+  it("keeps node A's turn when node B's chat opens; A's answer marks A and shows when A reopens", async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    await askAbout('App routes', 'Why?');
+    await stopShown();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about Util' }));
+    expect(await within(codePane()).findByRole('textbox', { name: 'Ask about Util' })).toBeTruthy();
+    expect(asked('app').signal.aborted).toBe(false);
+
+    await answer(asked('app'), 'Because.');
+    const mark = await screen.findByRole('button', {
+      name: 'Chat about App routes (has a conversation)',
+    });
+    await userEvent.click(mark);
+    expect(await within(codePane()).findByText('Because.')).toBeTruthy();
+    expect(within(codePane()).getByText('Why?')).toBeTruthy();
+  });
+
+  it("keeps node A's turn when node B is clicked, and shows it still running when A's chat reopens", async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    await askAbout('App routes', 'Why?');
+    await stopShown();
+
+    await openNode('Util');
+    expect(await within(codePane()).findByTestId('code-editor')).toBeTruthy();
+    expect(asked('app').signal.aborted).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about App routes' }));
+    await stopShown();
+    expect(within(codePane()).getByText('Why?')).toBeTruthy();
+  });
+
+  it('runs turns on two nodes at once, each with its own progress and thread', async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    await askAbout('App routes', 'About the app?');
+    await stopShown();
+    await askAbout('Util', 'About util?');
+    await stopShown();
+    expect(asked('app').signal.aborted).toBe(false);
+    expect(asked('util').signal.aborted).toBe(false);
+    expect(within(codePane()).queryByText('About the app?')).toBeNull();
+
+    await answer(asked('util'), 'Util answer.');
+    expect(await within(codePane()).findByText('Util answer.')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about App routes' }));
+    await stopShown();
+    expect(within(codePane()).getByText('About the app?')).toBeTruthy();
+    expect(within(codePane()).queryByText('Util answer.')).toBeNull();
+    await answer(asked('app'), 'App answer.');
+    expect(await within(codePane()).findByText('App answer.')).toBeTruthy();
+    expect(within(codePane()).queryByText('Util answer.')).toBeNull();
+  });
+
+  it("Stop aborts only that node's turn", async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    await askAbout('App routes', 'About the app?');
+    await stopShown();
+    await askAbout('Util', 'About util?');
+    await userEvent.click(await stopShown());
+    expect(asked('util').signal.aborted).toBe(true);
+    expect(asked('app').signal.aborted).toBe(false);
+  });
+
+  it('leaving the session aborts every running turn', async () => {
+    const asked = heldAnswers();
+    await showDiagram();
+    await askAbout('App routes', 'About the app?');
+    await stopShown();
+    await askAbout('Util', 'About util?');
+    await stopShown();
+    cleanup();
+    expect(asked('app').signal.aborted).toBe(true);
+    expect(asked('util').signal.aborted).toBe(true);
   });
 });

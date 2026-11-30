@@ -1,8 +1,9 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatTurn } from './api';
+import { useChatTurns } from './chatTurns';
 import { NodeChat } from './NodeChat';
 
 // The code pane's Chat tab (#42): the node's stored thread, then one question at a time with
@@ -38,19 +39,24 @@ const turn = (role: ChatTurn['role'], text: string, headSha = 'h1'): ChatTurn =>
   createdAt: '2026-11-30T10:00:00.000Z',
 });
 
-// GET of the thread answers `turns` and the session's head (`h1` unless given); each POST takes
-// the next of `answers`; DELETE (Clear) answers `cleared` (204 unless given).
+// GET of the thread answers `turns` and the session's head (`h1` unless given), once `loaded`
+// (at once unless given); each POST takes the next of `answers`; DELETE (Clear) answers `cleared`
+// (204 unless given).
 function stubServer(
-  turns: ChatTurn[] | { turns: ChatTurn[]; headSha?: string; cleared?: Response },
+  turns:
+    | ChatTurn[]
+    | { turns: ChatTurn[]; headSha?: string; cleared?: Response; loaded?: Promise<void> },
   ...answers: Response[]
 ) {
   const {
     headSha = 'h1',
     cleared = new Response(null, { status: 204 }),
+    loaded = Promise.resolve(),
     ...thread
   } = Array.isArray(turns) ? { turns } : turns;
   const posts: { body: unknown; signal: AbortSignal | null | undefined }[] = [];
   const deletes: string[] = [];
+  const gets: string[] = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === 'DELETE') {
       deletes.push(url);
@@ -67,10 +73,12 @@ function stubServer(
       return next;
     }
     expect(url).toBe('/api/sessions/3/diagram/chat/api');
+    gets.push(url);
+    await loaded;
     return Response.json({ turns: thread.turns, headSha });
   });
   vi.stubGlobal('fetch', fetchMock);
-  return Object.assign(posts, { deletes });
+  return Object.assign(posts, { deletes, gets });
 }
 
 const dividers = () =>
@@ -81,8 +89,12 @@ const items = () =>
     li.getAttribute('role') === 'separator' ? 'DIVIDER' : li.textContent,
   );
 
-const show = () =>
-  render(<NodeChat sessionId={3} nodeId="api" label="API routes" onThreadChange={() => {}} />);
+// The Chat tab of node `nodeId`, shown or not, in session 3, whose chats the harness owns.
+function Session({ nodeId = 'api', shown = true }: { nodeId?: string; shown?: boolean }) {
+  const chat = useChatTurns(3, () => {});
+  return shown ? <NodeChat nodeId={nodeId} label="API routes" chat={chat} /> : null;
+}
+const show = () => render(<Session />);
 const input = () =>
   screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask about API routes' });
 const ask = async (text: string) => {
@@ -171,11 +183,13 @@ describe('NodeChat', () => {
     expect(screen.getAllByText('Why?')).toHaveLength(1);
   });
 
-  it('aborts a running question when it goes away', async () => {
+  it('keeps a running question when the tab goes away, and aborts it when the session goes', async () => {
     const s = streamed();
     const posts = stubServer([], s.response);
-    const { unmount } = show();
+    const { rerender, unmount } = show();
     await ask('Still there?');
+    rerender(<Session shown={false} />);
+    expect(posts[0]?.signal?.aborted).toBe(false);
     unmount();
     expect(posts[0]?.signal?.aborted).toBe(true);
   });
@@ -205,9 +219,7 @@ describe('NodeChat', () => {
         });
       }),
     );
-    render(
-      <NodeChat sessionId={3} nodeId="a/b#c?d%e" label="API routes" onThreadChange={() => {}} />,
-    );
+    render(<Session nodeId="a/b#c?d%e" />);
     expect(await screen.findByText('Odd?')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(deletes).toEqual(['/api/sessions/3/diagram/chat/a%2Fb%23c%3Fd%25e']);
@@ -307,5 +319,40 @@ describe('NodeChat', () => {
     s.end();
     expect(await screen.findByText('New.')).toBeTruthy();
     expect(items()).toEqual(['Before?', 'Old.', 'DIVIDER', 'After?', 'New.']);
+  });
+  it("waits for the stored thread before it sends, so a new question gets the thread's head", async () => {
+    let release!: () => void;
+    const loaded = new Promise<void>((r) => (release = r));
+    const s = streamed();
+    stubServer(
+      { turns: [turn('user', 'Before?', 'h1'), turn('assistant', 'Old.', 'h1')], loaded },
+      s.response,
+    );
+    show();
+    await userEvent.type(input(), 'Early?');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    await act(async () => release());
+    expect(await screen.findByText('Before?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(items()).toEqual(['Before?', 'Old.', 'Early?']);
+  });
+
+  it('keeps the thread as it was when the tab comes back while a question runs', async () => {
+    const s = streamed();
+    const server = stubServer(
+      { turns: [turn('user', 'Before?', 'h1'), turn('assistant', 'Old.', 'h1')] },
+      s.response,
+    );
+    const { rerender } = show();
+    expect(await screen.findByText('Before?')).toBeTruthy();
+    await ask('Again?');
+    rerender(<Session shown={false} />);
+    rerender(<Session />);
+    expect(items()).toEqual(['Before?', 'Old.', 'Again?']);
+    s.push({ answer: 'Same.' });
+    s.end();
+    expect(await screen.findByText('Same.')).toBeTruthy();
+    expect(items()).toEqual(['Before?', 'Old.', 'Again?', 'Same.']);
+    expect(server.gets).toHaveLength(1);
   });
 });

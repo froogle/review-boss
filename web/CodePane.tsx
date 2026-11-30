@@ -1,6 +1,7 @@
 import { type JSX, useEffect, useRef, useState } from 'react';
 
 import type { ChangedFile, ReviewThread } from './api';
+import type { ChatTurns } from './chatTurns';
 import { CodeFileView } from './CodeFileView';
 import type { DraftsApi } from './draftQueue';
 import { NodeChat } from './NodeChat';
@@ -21,13 +22,13 @@ export function CodePane({
   files,
   threads,
   drafts,
-  onThreadChange,
+  chat,
 }: {
   sessionId: number;
   files: ChangedFile[];
   threads: ReviewThread[];
   drafts: DraftsApi;
-  onThreadChange: (nodeId: string, has: boolean) => void; // a node's chat thread started or was cleared
+  chat: ChatTurns; // the session's node chats, for the Chat tab
 }): JSX.Element {
   // The pane is only shown in a session, with code open.
   const focus = useReviewFocus();
@@ -80,13 +81,7 @@ export function CodePane({
       </div>
       <div role="tabpanel" className="code-pane-body">
         {chatNode !== null && (
-          <NodeChat
-            key={chatNode}
-            sessionId={sessionId}
-            nodeId={chatNode}
-            label={view.title}
-            onThreadChange={(has) => onThreadChange(chatNode, has)}
-          />
+          <NodeChat key={chatNode} nodeId={chatNode} label={view.title} chat={chat} />
         )}
         {chatNode === null &&
           (tab ? (

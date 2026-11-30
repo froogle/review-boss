@@ -9,6 +9,7 @@ import {
   type ReviewThread,
   type Session,
 } from './api';
+import { useChatTurns } from './chatTurns';
 import { CodePane } from './CodePane';
 import { type DraftsApi, useDrafts } from './draftQueue';
 import { DraftsPanel } from './DraftsPanel';
@@ -168,6 +169,7 @@ function SessionMain({
   );
   const chatNode = useCallback((node: DiagramNode) => openNode(node, true), [openNode]);
   const chatNodes = useChatNodeIds(sessionId);
+  const chat = useChatTurns(sessionId, chatNodes.changed);
   // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
   const diagramDrafts = useMemo(
     () => [...drafts.drafts, ...drafts.suppressed],
@@ -190,7 +192,7 @@ function SessionMain({
           files={files ?? []}
           threads={threads}
           drafts={drafts}
-          onThreadChange={chatNodes.changed}
+          chat={chat}
         />
       )}
     </main>

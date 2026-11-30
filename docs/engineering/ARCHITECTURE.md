@@ -96,7 +96,7 @@ session shell (`SessionView` with `SessionHeader`, `SessionRail`, `DraftsPanel` 
 panels' state `sessionPanels`; `AgentSidebar` with `PromptDialog`, `AgentDetail`, `Drafts` with `ReviewCard` and
 `DraftControls`, `PostReview` with `ReviewPreviewForm`, `RerunAll` with `RerunDialog`), the code
 pane (`CodePane`, `CodeFileView`, `DiffEditor`, `DraftMargin`, `threadZones`, `explainWidget`, `NodeChat` (the
-Chat tab), `AgentProgress`), the change map
+Chat tab) with `chatTurns` (the session's node chats), `AgentProgress`), the change map
 (`SystemDiagram`, `DiagramCanvas` (lazy chunk) with its React Flow nodes `diagramNodes`,
 `diagramLayout`, `diagramLanes`, `diagramGroups`, `diagramBlock`, `diagramLod`, `mapView`), and
 cross-cutting state (`reviewFocus` (the current draft and code), `draftQueue` (the drafts and
