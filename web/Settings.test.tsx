@@ -461,46 +461,65 @@ describe('picker refresh', () => {
     expect(filterText()).toBe('wk');
   });
 
+  // Folders save from the picker's Change form or from the Settings popover; both go through App.
+  type SavePath = 'the picker' | 'Settings';
+  async function saveFolders(via: SavePath) {
+    let form = picker();
+    if (via === 'the picker')
+      await userEvent.click(within(form).getByRole('button', { name: 'Change' }));
+    else form = await openSettings();
+    await userEvent.click(within(form).getByRole('button', { name: 'Save folders' }));
+    await within(form).findByText('Found 1 repo');
+  }
+  const stale = {
+    list: () => Response.json([repo('stale')]),
+    error: () => Response.json({ error: 'EACCES' }, { status: 500 }),
+  };
+
   it.each([
-    ['list', () => Response.json([repo('stale')])],
-    ['error', () => Response.json({ error: 'EACCES' }, { status: 500 })],
-  ])('never shows the %s of a Refresh that a folder save overtook', async (_, stale) => {
-    const api = queued(() => Response.json([repo('fresh')]));
-    stubApi({}, [], api.answer);
-    render(<App />);
-    await within(picker()).findByRole('list', { name: 'Repos' });
+    ['list', 'the picker'],
+    ['error', 'the picker'],
+    ['list', 'Settings'],
+    ['error', 'Settings'],
+  ] as const)(
+    'never shows the %s of a Refresh that a folder save in %s overtook',
+    async (kind, via) => {
+      const api = queued(() => Response.json([repo('fresh')]));
+      stubApi({}, [], api.answer);
+      render(<App />);
+      await within(picker()).findByRole('list', { name: 'Repos' });
 
-    const late = held();
-    api.queue.push(late.response);
-    await userEvent.click(refresh());
-    await userEvent.click(within(picker()).getByRole('button', { name: 'Change' }));
-    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
-    await within(picker()).findByText('Found 1 repo');
+      const late = held();
+      api.queue.push(late.response);
+      await userEvent.click(refresh());
+      await saveFolders(via);
 
-    late.answer(stale());
-    await waitFor(() => expect(spinning()).toBe(false));
-    await late.response;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(shown()).toEqual(['fresh']);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
+      late.answer(stale[kind]());
+      await waitFor(() => expect(spinning()).toBe(false));
+      await late.response;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(shown()).toEqual(['fresh']);
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
 
-  it('clears a failed Refresh error once a folder save lists the repos', async () => {
-    const api = queued(() => Response.json([repo('alpha')]));
-    stubApi({}, [], api.answer);
-    render(<App />);
-    await within(picker()).findByRole('list', { name: 'Repos' });
-    api.queue.push(Promise.resolve(Response.json({ error: 'EACCES' }, { status: 500 })));
-    await userEvent.click(refresh());
-    await screen.findByRole('alert');
+  it.each(['the picker', 'Settings'] as const)(
+    'clears a failed Refresh error once a folder save in %s lists the repos',
+    async (via) => {
+      const api = queued(() => Response.json([repo('alpha')]));
+      stubApi({}, [], api.answer);
+      render(<App />);
+      await within(picker()).findByRole('list', { name: 'Repos' });
+      api.queue.push(Promise.resolve(stale.error()));
+      await userEvent.click(refresh());
+      await screen.findByRole('alert');
 
-    await userEvent.click(within(picker()).getByRole('button', { name: 'Change' }));
-    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
-    await within(picker()).findByText('Found 1 repo');
+      await saveFolders(via);
 
-    expect(screen.queryByRole('alert')).toBeNull();
-    expect(shown()).toEqual(['alpha']);
-  });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(shown()).toEqual(['alpha']);
+    },
+  );
 
   it('is not offered when no repo folders are set', async () => {
     stubApi({ roots: [] });

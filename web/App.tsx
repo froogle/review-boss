@@ -61,7 +61,7 @@ export function App(): JSX.Element {
   }
 
   // In a session the gear sits in the session header; elsewhere at the page's top right (#36).
-  const settings = <SettingsButton {...settingsState} onRepos={setRepos} />;
+  const settings = <SettingsButton {...settingsState} onRepos={showRepos} />;
   const inSession = session?.worktreeOk === true;
   const removeSession = (id: number) => setSessions((list) => list.filter((x) => x.id !== id));
   return (
