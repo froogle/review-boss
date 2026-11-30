@@ -308,6 +308,13 @@ ul.rows > li > button strong {
   margin-bottom: var(--sp-3);
   font-size: var(--fs-sm);
 }
+/* Picker header (#36): the scanned folders wrap rather than overflow. */
+.scan-folders {
+  margin-bottom: var(--sp-3);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
 
 /* Repos, PRs and open sessions render as node cards in a grid (see .card below). The icon
    tile is a pseudo-element so the components need no extra markup. */

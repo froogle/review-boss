@@ -238,3 +238,87 @@ describe('settings', () => {
     expect(api.settingsGets()).toBe(1);
   });
 });
+
+// The picker says which folders its list came from, and changes them in place (#36).
+describe('picker scan folders', () => {
+  const header = async () =>
+    (await screen.findByText(/^Scanning |^No repo folders set/)).textContent;
+  const picker = () => screen.getByRole('main');
+
+  it('shows the roots as stored and the depth from settings', async () => {
+    stubApi({ roots: ['/home/me/develops', '/srv/code'], scanDepth: 4 });
+    render(<App />);
+
+    expect(await header()).toBe('Scanning /home/me/develops, /srv/code · depth 4');
+    expect(within(picker()).getByRole('button', { name: 'Change' })).toBeTruthy();
+  });
+
+  it('says when no repo folders are set, still offering Change', async () => {
+    stubApi({ roots: [] });
+    render(<App />);
+
+    expect(await header()).toBe('No repo folders set');
+    expect(within(picker()).getByRole('button', { name: 'Change' })).toBeTruthy();
+    expect(await screen.findByText('No git repos found under these folders.')).toBeTruthy();
+  });
+
+  it('Change opens the folder form; saving sends the settings, rescans and updates the header', async () => {
+    const { puts } = stubApi();
+    render(<App />);
+    await screen.findByRole('button', { name: /develops-app/ });
+    const change = within(picker()).getByRole('button', { name: 'Change' });
+    expect(within(picker()).queryByRole('textbox', { name: 'Repo folders' })).toBeNull();
+
+    await userEvent.click(change);
+    expect(change.getAttribute('aria-expanded')).toBe('true');
+    const field = within(picker()).getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Repo folders',
+    });
+    expect(field.value).toBe('/home/me/develops');
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/work');
+    await userEvent.clear(
+      within(picker()).getByRole('spinbutton', { name: 'Folder depth to search' }),
+    );
+    await userEvent.type(
+      within(picker()).getByRole('spinbutton', { name: 'Folder depth to search' }),
+      '2',
+    );
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+
+    expect(await screen.findByRole('button', { name: /work-app/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /develops-app/ })).toBeNull();
+    expect(puts.at(-1)).toEqual({ roots: ['/home/me/work'], scanDepth: 2 });
+    expect(await header()).toBe('Scanning /home/me/work · depth 2');
+  });
+
+  it('folders saved on the picker show in the Settings popover', async () => {
+    stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    const field = within(picker()).getByRole('textbox', { name: 'Repo folders' });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/work');
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+    await screen.findByRole('button', { name: /work-app/ });
+
+    const dialog = await openSettings();
+    expect(
+      within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: 'Repo folders' }).value,
+    ).toBe('/home/me/work');
+  });
+
+  it('folders saved in the Settings popover show in the picker header', async () => {
+    stubApi();
+    render(<App />);
+    await screen.findByRole('button', { name: /develops-app/ });
+    const dialog = await openSettings();
+    const field = within(dialog).getByRole('textbox', { name: 'Repo folders' });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/work');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save folders' }));
+    await screen.findByRole('button', { name: /work-app/ });
+
+    expect(await header()).toBe('Scanning /home/me/work · depth 3');
+  });
+});

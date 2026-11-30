@@ -10,7 +10,7 @@ import { Spinner } from './Spinner';
 // cached in localStorage so web/index.html's inline script can apply them before first paint
 // (keep CACHE_KEY in sync there); the server (GET/PUT /api/settings) is the source of truth.
 
-interface Settings {
+export interface Settings {
   theme: string;
   fontScale: number;
   roots: string[];
@@ -194,7 +194,8 @@ function GearIcon() {
   );
 }
 
-function RepoFolders({
+// The repo-folder form; also shown on the picker under Change (#36).
+export function RepoFolders({
   settings,
   onSaved,
   onRepos,
@@ -202,7 +203,7 @@ function RepoFolders({
   settings: Settings;
   onSaved: (s: Settings) => void;
   onRepos: (repos: Repo[]) => void;
-}) {
+}): JSX.Element {
   const [roots, setRoots] = useState(settings.roots.join('\n'));
   const [depth, setDepth] = useState(String(settings.scanDepth));
   const [busy, setBusy] = useState<'save' | 'scan' | null>(null);

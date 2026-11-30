@@ -159,7 +159,9 @@ describe('repo picker', () => {
 
     fail = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect((await screen.findByText('No git repos found')).closest('.empty-state')).toBeTruthy();
+    expect(
+      (await screen.findByText('No git repos found under these folders.')).closest('.empty-state'),
+    ).toBeTruthy();
   });
 });
 
@@ -205,7 +207,7 @@ describe('repo filter', () => {
     stubApi({ repos: () => Response.json([]) });
     render(<App />);
 
-    expect(await screen.findByText('No git repos found')).toBeTruthy();
+    expect(await screen.findByText('No git repos found under these folders.')).toBeTruthy();
     expect(screen.queryByRole('searchbox', { name: 'Filter repos' })).toBeNull();
   });
 

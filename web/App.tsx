@@ -7,7 +7,7 @@ import { RepoStart } from './RepoStart';
 import { SessionCard } from './SessionCard';
 import { RecreateWorkspace } from './SessionCreation';
 import { SessionView } from './SessionView';
-import { SettingsButton, useSettings } from './Settings';
+import { RepoFolders, type Settings, SettingsButton, useSettings } from './Settings';
 
 export function App(): JSX.Element {
   const [repos, setRepos] = useState<Repo[] | null>(null);
@@ -94,6 +94,13 @@ export function App(): JSX.Element {
           </>
         )}
         <h1>Pick a repo</h1>
+        {settingsState.settings && (
+          <ScanFolders
+            settings={settingsState.settings}
+            onSaved={settingsState.setSettings}
+            onRepos={setRepos}
+          />
+        )}
         {repoList()}
         <p className="credit">
           © 2026, Peter Wright ·{' '}
@@ -131,13 +138,41 @@ export function App(): JSX.Element {
     if (repos.length === 0) {
       return (
         <div className="empty-state">
-          <strong>No git repos found</strong>
-          Nothing under the configured roots (REVIEW_BOSS_ROOTS) contains a git repo.
+          <strong>No git repos found under these folders.</strong>
         </div>
       );
     }
     return <RepoList repos={repos} onOpen={(repo) => void open(repo)} />;
   }
+}
+
+// Which folders the list was scanned from; Change opens the Settings folder form in place.
+function ScanFolders({
+  settings,
+  onSaved,
+  onRepos,
+}: {
+  settings: Settings;
+  onSaved: (s: Settings) => void;
+  onRepos: (repos: Repo[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <p className="scan-folders">
+        <span>
+          {settings.roots.length === 0
+            ? 'No repo folders set'
+            : `Scanning ${settings.roots.join(', ')} · depth ${settings.scanDepth}`}
+        </span>
+        {' · '}
+        <button className="btn-subtle" aria-expanded={open} onClick={() => setOpen(!open)}>
+          Change
+        </button>
+      </p>
+      {open && <RepoFolders settings={settings} onSaved={onSaved} onRepos={onRepos} />}
+    </>
+  );
 }
 
 // The scanned repos under a filter box. The filter lives here, so leaving the picker resets it.
