@@ -250,7 +250,9 @@ describe('picker scan folders', () => {
     render(<App />);
 
     expect(await header()).toBe('Scanning /home/me/develops, /srv/code · depth 4');
-    expect(within(picker()).getByRole('button', { name: 'Change' })).toBeTruthy();
+    expect(
+      within(picker()).getByRole('button', { name: 'Change' }).parentElement?.textContent,
+    ).toBe('Scanning /home/me/develops, /srv/code · depth 4 · Change');
   });
 
   it('says when no repo folders are set, still offering Change', async () => {
@@ -258,8 +260,13 @@ describe('picker scan folders', () => {
     render(<App />);
 
     expect(await header()).toBe('No repo folders set');
-    expect(within(picker()).getByRole('button', { name: 'Change' })).toBeTruthy();
-    expect(await screen.findByText('No git repos found under these folders.')).toBeTruthy();
+    expect(
+      within(picker()).getByRole('button', { name: 'Change' }).parentElement?.textContent,
+    ).toBe('No repo folders set · Change');
+    const empty = (await screen.findByText('No git repos found under these folders.')).closest(
+      '.empty-state',
+    );
+    expect(empty?.textContent).toBe('No git repos found under these folders.');
   });
 
   it('Change opens the folder form; saving sends the settings, rescans and updates the header', async () => {
@@ -290,6 +297,10 @@ describe('picker scan folders', () => {
     expect(screen.queryByRole('button', { name: /develops-app/ })).toBeNull();
     expect(puts.at(-1)).toEqual({ roots: ['/home/me/work'], scanDepth: 2 });
     expect(await header()).toBe('Scanning /home/me/work · depth 2');
+
+    await userEvent.click(change);
+    expect(change.getAttribute('aria-expanded')).toBe('false');
+    expect(within(picker()).queryByRole('textbox', { name: 'Repo folders' })).toBeNull();
   });
 
   it('folders saved on the picker show in the Settings popover', async () => {
@@ -320,5 +331,25 @@ describe('picker scan folders', () => {
     await screen.findByRole('button', { name: /work-app/ });
 
     expect(await header()).toBe('Scanning /home/me/work · depth 3');
+  });
+
+  // Both folder forms open at once: each form's heading and help text are its own (ids unique).
+  it('keeps the picker form and the popover form apart when both are open', async () => {
+    stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    const dialog = await openSettings();
+
+    for (const form of [picker(), dialog]) {
+      const section = within(form).getByRole('region', { name: 'Repos' });
+      const field = within(form).getByRole('textbox', { name: 'Repo folders' });
+      // Every element the reference could resolve to, so a duplicate id shows up.
+      const targets = (el: Element, attr: string) =>
+        [...document.querySelectorAll('[id]')].filter((x) => x.id === el.getAttribute(attr));
+      expect(targets(section, 'aria-labelledby')).toEqual([within(section).getByRole('heading')]);
+      expect(targets(field, 'aria-describedby')).toEqual([
+        within(section).getByText(/^Absolute paths, one per line/),
+      ]);
+    }
   });
 });

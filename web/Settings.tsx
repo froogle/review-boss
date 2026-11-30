@@ -209,6 +209,8 @@ export function RepoFolders({
   const [busy, setBusy] = useState<'save' | 'scan' | null>(null);
   const [error, setError] = useState<{ field?: string | undefined; message: string } | null>(null);
   const [found, setFound] = useState<string | null>(null);
+  const headingId = useId();
+  const helpId = useId();
 
   async function rescan() {
     const repos = await getJson<Repo[]>('/api/repos');
@@ -248,8 +250,8 @@ export function RepoFolders({
   }
 
   return (
-    <section className="settings-section" aria-labelledby="settings-folders">
-      <h3 id="settings-folders">Repos</h3>
+    <section className="settings-section" aria-labelledby={headingId}>
+      <h3 id={headingId}>Repos</h3>
       <form className="stack" onSubmit={save}>
         <label className="stack">
           <span>Repo folders</span>
@@ -259,11 +261,11 @@ export function RepoFolders({
             value={roots}
             spellCheck={false}
             aria-invalid={error?.field === 'roots' || undefined}
-            aria-describedby="settings-folders-help"
+            aria-describedby={helpId}
             onChange={(e) => setRoots(e.target.value)}
           />
         </label>
-        <small id="settings-folders-help" className="muted">
+        <small id={helpId} className="muted">
           Absolute paths, one per line. Only git repos inside these folders are listed.
         </small>
         <label className="row">
