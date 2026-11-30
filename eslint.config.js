@@ -45,6 +45,7 @@ export default defineConfig(
     'coverage/',
     'reports/',
     '.claude/',
+    '.eng-team/',
     'test/fixtures/',
   ]),
 
