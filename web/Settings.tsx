@@ -194,6 +194,11 @@ function GearIcon() {
   );
 }
 
+// The saved folders and depth, for telling when they change.
+function folders(s: Settings): string {
+  return `${s.roots.join('\n')}\n${s.scanDepth}`;
+}
+
 // The repo-folder form; also shown on the picker under Change (#36).
 export function RepoFolders({
   settings,
@@ -209,6 +214,19 @@ export function RepoFolders({
   const [busy, setBusy] = useState<'save' | 'scan' | null>(null);
   const [error, setError] = useState<{ field?: string | undefined; message: string } | null>(null);
   const [found, setFound] = useState<string | null>(null);
+  // The form shows the folders as last saved (#27). Saved elsewhere (the other folder form), they
+  // also drop this form's old result; this form's own save keeps its result.
+  const [shown, setShown] = useState(folders(settings));
+  function show(s: Settings) {
+    setShown(folders(s));
+    setRoots(s.roots.join('\n'));
+    setDepth(String(s.scanDepth));
+  }
+  if (shown !== folders(settings)) {
+    show(settings);
+    setError(null);
+    setFound(null);
+  }
   const headingId = useId();
   const helpId = useId();
 
@@ -244,7 +262,9 @@ export function RepoFolders({
       .map((r) => r.trim())
       .filter(Boolean);
     void run('save', async () => {
-      onSaved(await put({ roots: list, scanDepth: Number(depth) }));
+      const saved = await put({ roots: list, scanDepth: Number(depth) });
+      show(saved);
+      onSaved(saved);
       await rescan();
     });
   }

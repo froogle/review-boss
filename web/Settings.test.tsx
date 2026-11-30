@@ -358,6 +358,90 @@ describe('picker scan folders', () => {
       ]);
     }
   });
+
+  // #27 story 10: an open picker form follows folders saved elsewhere, so an unedited Save keeps them.
+  it('an open picker form takes folders saved in the Settings popover, dropping its old result', async () => {
+    const { puts } = stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Rescan' }));
+    await within(picker()).findByText('Found 1 repo');
+
+    const dialog = await openSettings();
+    const field = within(dialog).getByRole('textbox', { name: 'Repo folders' });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/work');
+    const depth = within(dialog).getByRole('spinbutton', { name: 'Folder depth to search' });
+    await userEvent.clear(depth);
+    await userEvent.type(depth, '2');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save folders' }));
+    await within(dialog).findByText('Found 1 repo');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close settings' }));
+
+    expect(
+      within(picker()).getByRole<HTMLTextAreaElement>('textbox', { name: 'Repo folders' }).value,
+    ).toBe('/home/me/work');
+    expect(
+      within(picker()).getByRole<HTMLInputElement>('spinbutton', {
+        name: 'Folder depth to search',
+      }).value,
+    ).toBe('2');
+    expect(within(picker()).queryByRole('status')).toBeNull();
+
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+    await within(picker()).findByText('Found 1 repo');
+    expect(puts.at(-1)).toEqual({ roots: ['/home/me/work'], scanDepth: 2 });
+    expect(await header()).toBe('Scanning /home/me/work · depth 2');
+  });
+
+  it('keeps an unsaved picker draft when only the text size changes elsewhere', async () => {
+    const { puts } = stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    const field = within(picker()).getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Repo folders',
+    });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/draft');
+
+    const dialog = await openSettings();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Larger text' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close settings' }));
+
+    expect(field.value).toBe('/home/me/draft');
+  });
+
+  it('a picker Save keeps keyboard focus in its form and shows its result', async () => {
+    stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    const field = within(picker()).getByRole('textbox', { name: 'Repo folders' });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/work');
+    const save = within(picker()).getByRole('button', { name: 'Save folders' });
+    save.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(await within(picker()).findByText('Found 1 repo')).toBeTruthy();
+    expect(await header()).toBe('Scanning /home/me/work · depth 3');
+    expect(document.activeElement).toBe(save);
+  });
+
+  it('a picker Save shows the folders as saved, not as typed', async () => {
+    stubApi();
+    render(<App />);
+    await userEvent.click(await within(picker()).findByRole('button', { name: 'Change' }));
+    const field = within(picker()).getByRole<HTMLTextAreaElement>('textbox', {
+      name: 'Repo folders',
+    });
+    await userEvent.clear(field);
+    await userEvent.type(field, '  /home/me/work  ');
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+
+    await within(picker()).findByText('Found 1 repo');
+    expect(field.value).toBe('/home/me/work');
+  });
 });
 
 describe('picker refresh', () => {
