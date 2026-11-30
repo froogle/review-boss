@@ -163,6 +163,69 @@ describe('repo picker', () => {
   });
 });
 
+describe('repo filter', () => {
+  const repo = (name: string, path = `/dev/${name}`) => ({ path, name, lastOpened: null });
+  // Server order, not alphabetical; `other` lives under a path containing "rb", which must not match.
+  const repos = () =>
+    Response.json([
+      repo('rubber'),
+      repo('other', '/srv/rb/other'),
+      repo('review-boss'),
+      repo('sandbox'),
+    ]);
+  const shown = async () =>
+    within(await screen.findByRole('list', { name: 'Repos' }))
+      .getAllByRole('button')
+      .map((b) => b.querySelector('strong')?.textContent);
+
+  it('narrows the list by fuzzy match on name in its usual order, and clearing restores it', async () => {
+    stubApi({ repos });
+    render(<App />);
+    const filter = await screen.findByRole('searchbox', { name: 'Filter repos' });
+
+    await userEvent.type(filter, 'RB');
+    expect(await shown()).toEqual(['rubber', 'review-boss']);
+
+    await userEvent.clear(filter);
+    expect(await shown()).toEqual(['rubber', 'other', 'review-boss', 'sandbox']);
+  });
+
+  it('says when nothing matches, keeping the box', async () => {
+    stubApi({ repos });
+    render(<App />);
+
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter repos' }), 'zzz');
+
+    expect(screen.getByText("No repos match 'zzz'")).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Repos' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: 'Filter repos' })).toBeTruthy();
+  });
+
+  it('has no filter box when the scan found no repos', async () => {
+    stubApi({ repos: () => Response.json([]) });
+    render(<App />);
+
+    expect(await screen.findByText('No git repos found')).toBeTruthy();
+    expect(screen.queryByRole('searchbox', { name: 'Filter repos' })).toBeNull();
+  });
+
+  it('resets when you leave the picker', async () => {
+    stubApi({ sessions: [session], repos });
+    render(<App />);
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter repos' }), 'rb');
+    expect(await shown()).toEqual(['rubber', 'review-boss']);
+
+    const open = screen.getByRole('list', { name: 'Open sessions' });
+    await userEvent.click(within(open).getByRole('button', { name: /^PR #7 Add feature/ }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Close session' }));
+
+    expect(await shown()).toEqual(['rubber', 'other', 'review-boss', 'sandbox']);
+    expect(screen.getByRole<HTMLInputElement>('searchbox', { name: 'Filter repos' }).value).toBe(
+      '',
+    );
+  });
+});
+
 describe('PR picker', () => {
   it("shows the repo's open PRs and starts a session for the one you pick", async () => {
     const fetchMock = stubApi();

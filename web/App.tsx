@@ -1,6 +1,7 @@
 import { type JSX, useEffect, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
+import { fuzzyMatch } from '../shared/fuzzy';
 import { getJson, postJson, type Repo, type Session } from './api';
 import { RepoStart } from './RepoStart';
 import { SessionCard } from './SessionCard';
@@ -135,16 +136,39 @@ export function App(): JSX.Element {
         </div>
       );
     }
-    return (
-      <ul aria-label="Repos" className="rows card-grid repos">
-        {repos.map((repo) => (
-          <li key={repo.path}>
-            <button onClick={() => void open(repo)}>
-              <strong>{repo.name}</strong> <small className="mono">{repo.path}</small>
-            </button>
-          </li>
-        ))}
-      </ul>
-    );
+    return <RepoList repos={repos} onOpen={(repo) => void open(repo)} />;
   }
+}
+
+// The scanned repos under a filter box. The filter lives here, so leaving the picker resets it.
+function RepoList({ repos, onOpen }: { repos: Repo[]; onOpen: (repo: Repo) => void }) {
+  const [filter, setFilter] = useState('');
+  const shown = repos.filter((repo) => fuzzyMatch(filter, repo.name));
+  return (
+    <>
+      <input
+        type="search"
+        aria-label="Filter repos"
+        placeholder="Filter by name"
+        className="repo-filter"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
+      {shown.length === 0 ? (
+        <p role="status" className="empty-state">
+          No repos match '{filter}'
+        </p>
+      ) : (
+        <ul aria-label="Repos" className="rows card-grid repos">
+          {shown.map((repo) => (
+            <li key={repo.path}>
+              <button onClick={() => onOpen(repo)}>
+                <strong>{repo.name}</strong> <small className="mono">{repo.path}</small>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }

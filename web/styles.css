@@ -301,6 +301,14 @@ ul.rows > li > button strong {
   color: var(--text-strong);
 }
 
+/* The repo picker's filter box (#35, web/App.tsx), above the repo grid */
+.repo-filter {
+  width: 22em;
+  max-width: 100%;
+  margin-bottom: var(--sp-3);
+  font-size: var(--fs-sm);
+}
+
 /* Repos, PRs and open sessions render as node cards in a grid (see .card below). The icon
    tile is a pseudo-element so the components need no extra markup. */
 ul.card-grid {
