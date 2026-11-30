@@ -38,8 +38,13 @@ function cached(): unknown {
   return JSON.parse(raw);
 }
 
-// A fake settings API with the server's validation of roots, plus a repo list that follows the roots.
-function stubApi(initial: Partial<Saved> = {}, sessions: object[] = []) {
+// A fake settings API with the server's validation of roots, plus a repo list that follows the roots
+// unless `repos` answers it.
+function stubApi(
+  initial: Partial<Saved> = {},
+  sessions: object[] = [],
+  repos?: (saved: Saved) => Response | Promise<Response>,
+) {
   let saved: Saved = {
     theme: 'navy',
     fontScale: 1,
@@ -68,6 +73,7 @@ function stubApi(initial: Partial<Saved> = {}, sessions: object[] = []) {
       return Response.json(saved);
     }
     if (route === 'GET /api/repos') {
+      if (repos) return repos(saved);
       return Response.json(
         saved.roots.map((r) => ({
           path: `${r}/app`,
@@ -252,7 +258,7 @@ describe('picker scan folders', () => {
     expect(await header()).toBe('Scanning /home/me/develops, /srv/code · depth 4');
     expect(
       within(picker()).getByRole('button', { name: 'Change' }).parentElement?.textContent,
-    ).toBe('Scanning /home/me/develops, /srv/code · depth 4 · Change');
+    ).toBe('Scanning /home/me/develops, /srv/code · depth 4 · Change · Refresh');
   });
 
   it('says when no repo folders are set, still offering Change', async () => {
@@ -351,5 +357,156 @@ describe('picker scan folders', () => {
         within(section).getByText(/^Absolute paths, one per line/),
       ]);
     }
+  });
+});
+
+describe('picker refresh', () => {
+  const repo = (name: string) => ({ path: `/home/me/develops/${name}`, name, lastOpened: null });
+  const picker = () => screen.getByRole('main');
+  const refresh = () =>
+    within(picker()).getByRole<HTMLButtonElement>('button', { name: 'Refresh' });
+  const spinning = () => refresh().querySelector('.spinner') !== null;
+  const shown = () =>
+    within(screen.getByRole('list', { name: 'Repos' }))
+      .getAllByRole('button')
+      .map((b) => b.querySelector('strong')?.textContent);
+  const filterText = () =>
+    screen.getByRole<HTMLInputElement>('searchbox', { name: 'Filter repos' }).value;
+  // A repo-list response the test answers by hand, so the request stays in flight until then.
+  function held() {
+    let answer: (res: Response) => void = () => undefined;
+    const response = new Promise<Response>((resolve) => (answer = resolve));
+    return { response, answer };
+  }
+  // Answers GET /api/repos from the queue in order; when it is empty, from `fallback`.
+  function queued(fallback: () => Response) {
+    const queue: Promise<Response>[] = [];
+    return { queue, answer: () => queue.shift() ?? fallback() };
+  }
+
+  it('sits after Change and fetches the repos again, keeping the old list while it runs', async () => {
+    const api = queued(() => Response.json([repo('alpha'), repo('beta')]));
+    stubApi({}, [], api.answer);
+    render(<App />);
+    await within(picker()).findByRole('list', { name: 'Repos' });
+    expect(refresh().parentElement?.textContent).toBe(
+      'Scanning /home/me/develops · depth 3 · Change · Refresh',
+    );
+    expect(refresh().disabled).toBe(false);
+    expect(spinning()).toBe(false);
+
+    const next = held();
+    api.queue.push(next.response);
+    await userEvent.click(refresh());
+
+    expect(shown()).toEqual(['alpha', 'beta']);
+    expect(screen.queryByLabelText('Loading repos')).toBeNull();
+    expect(spinning()).toBe(true);
+    expect(refresh().disabled).toBe(true);
+
+    next.answer(Response.json([repo('beta'), repo('gamma')]));
+    await waitFor(() => expect(shown()).toEqual(['beta', 'gamma']));
+    expect(spinning()).toBe(false);
+    expect(refresh().disabled).toBe(false);
+  });
+
+  it('keeps the old list when a Refresh fails, showing the error with Retry, which keeps it too', async () => {
+    const api = queued(() => Response.json([repo('alpha')]));
+    stubApi({}, [], api.answer);
+    render(<App />);
+    await within(picker()).findByRole('list', { name: 'Repos' });
+
+    api.queue.push(Promise.resolve(Response.json({ error: 'EACCES' }, { status: 500 })));
+    await userEvent.click(refresh());
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Could not list repos');
+    expect(alert.textContent).toContain('EACCES');
+    expect(shown()).toEqual(['alpha']);
+    await waitFor(() => expect(spinning()).toBe(false));
+
+    const retry = held();
+    api.queue.push(retry.response);
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    expect(shown()).toEqual(['alpha']);
+    expect(screen.queryByLabelText('Loading repos')).toBeNull();
+
+    retry.answer(Response.json([repo('alpha'), repo('beta')]));
+    await waitFor(() => expect(shown()).toEqual(['alpha', 'beta']));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the filter text across a Refresh and across a folder save', async () => {
+    let list = [repo('work-api'), repo('play')];
+    stubApi({}, [], (saved) =>
+      Response.json(
+        saved.roots.includes('/home/me/other') ? [repo('work-old'), repo('misc')] : list,
+      ),
+    );
+    render(<App />);
+    await userEvent.type(await screen.findByRole('searchbox', { name: 'Filter repos' }), 'wk');
+    expect(shown()).toEqual(['work-api']);
+
+    list = [repo('work-api'), repo('work-web'), repo('play')];
+    await userEvent.click(refresh());
+    await waitFor(() => expect(shown()).toEqual(['work-api', 'work-web']));
+    expect(filterText()).toBe('wk');
+
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Change' }));
+    const field = within(picker()).getByRole('textbox', { name: 'Repo folders' });
+    await userEvent.clear(field);
+    await userEvent.type(field, '/home/me/other');
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+    await waitFor(() => expect(shown()).toEqual(['work-old']));
+    expect(filterText()).toBe('wk');
+  });
+
+  it.each([
+    ['list', () => Response.json([repo('stale')])],
+    ['error', () => Response.json({ error: 'EACCES' }, { status: 500 })],
+  ])('never shows the %s of a Refresh that a folder save overtook', async (_, stale) => {
+    const api = queued(() => Response.json([repo('fresh')]));
+    stubApi({}, [], api.answer);
+    render(<App />);
+    await within(picker()).findByRole('list', { name: 'Repos' });
+
+    const late = held();
+    api.queue.push(late.response);
+    await userEvent.click(refresh());
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Change' }));
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+    await within(picker()).findByText('Found 1 repo');
+
+    late.answer(stale());
+    await waitFor(() => expect(spinning()).toBe(false));
+    await late.response;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(shown()).toEqual(['fresh']);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('clears a failed Refresh error once a folder save lists the repos', async () => {
+    const api = queued(() => Response.json([repo('alpha')]));
+    stubApi({}, [], api.answer);
+    render(<App />);
+    await within(picker()).findByRole('list', { name: 'Repos' });
+    api.queue.push(Promise.resolve(Response.json({ error: 'EACCES' }, { status: 500 })));
+    await userEvent.click(refresh());
+    await screen.findByRole('alert');
+
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Change' }));
+    await userEvent.click(within(picker()).getByRole('button', { name: 'Save folders' }));
+    await within(picker()).findByText('Found 1 repo');
+
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(shown()).toEqual(['alpha']);
+  });
+
+  it('is not offered when no repo folders are set', async () => {
+    stubApi({ roots: [] });
+    render(<App />);
+
+    await screen.findByText('No git repos found under these folders.');
+    expect(within(picker()).queryByRole('button', { name: 'Refresh' })).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { type JSX, useEffect, useState } from 'react';
+import { type JSX, useEffect, useRef, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { fuzzyMatch } from '../shared/fuzzy';
@@ -8,20 +8,39 @@ import { SessionCard } from './SessionCard';
 import { RecreateWorkspace } from './SessionCreation';
 import { SessionView } from './SessionView';
 import { RepoFolders, type Settings, SettingsButton, useSettings } from './Settings';
+import { Spinner } from './Spinner';
 
 export function App(): JSX.Element {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [reposError, setReposError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const reposRequest = useRef(0);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [current, setCurrent] = useState<Repo | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const settingsState = useSettings();
 
+  // Keeps the current list on screen while it reloads (#37). Only the latest request may land: a
+  // reload or a folder save that started later wins over one still in flight.
   function loadRepos() {
-    setRepos(null);
+    const request = ++reposRequest.current;
+    const latest = () => request === reposRequest.current;
     setReposError(null);
-    getJson<Repo[]>('/api/repos').then(setRepos, (e: unknown) => setReposError(errorMessage(e)));
+    setRefreshing(true);
+    getJson<Repo[]>('/api/repos')
+      .then(
+        (list) => latest() && setRepos(list),
+        (e: unknown) => latest() && setReposError(errorMessage(e)),
+      )
+      .finally(() => latest() && setRefreshing(false));
+  }
+
+  function showRepos(list: Repo[]) {
+    reposRequest.current += 1;
+    setRepos(list);
+    setReposError(null);
+    setRefreshing(false);
   }
 
   function loadHome() {
@@ -98,7 +117,9 @@ export function App(): JSX.Element {
           <ScanFolders
             settings={settingsState.settings}
             onSaved={settingsState.setSettings}
-            onRepos={setRepos}
+            onRepos={showRepos}
+            refreshing={refreshing}
+            onRefresh={loadRepos}
           />
         )}
         {repoList()}
@@ -116,17 +137,10 @@ export function App(): JSX.Element {
     );
   }
 
+  // The skeleton shows only before the first list; after that a failed reload shows its error above
+  // the list it kept (#37).
   function repoList(): JSX.Element {
-    if (reposError !== null) {
-      return (
-        <div role="alert" className="error-state">
-          Could not list repos
-          <pre>{reposError}</pre>
-          <button onClick={loadRepos}>Retry</button>
-        </div>
-      );
-    }
-    if (repos === null) {
+    if (repos === null && reposError === null) {
       return (
         <div className="panel" aria-busy="true" aria-label="Loading repos">
           <div className="skeleton" />
@@ -135,14 +149,23 @@ export function App(): JSX.Element {
         </div>
       );
     }
-    if (repos.length === 0) {
-      return (
-        <div className="empty-state">
-          <strong>No git repos found under these folders.</strong>
-        </div>
-      );
-    }
-    return <RepoList repos={repos} onOpen={(repo) => void open(repo)} />;
+    return (
+      <>
+        {reposError !== null && (
+          <div role="alert" className="error-state">
+            Could not list repos
+            <pre>{reposError}</pre>
+            <button onClick={loadRepos}>Retry</button>
+          </div>
+        )}
+        {repos?.length === 0 && (
+          <div className="empty-state">
+            <strong>No git repos found under these folders.</strong>
+          </div>
+        )}
+        {repos && repos.length > 0 && <RepoList repos={repos} onOpen={(repo) => void open(repo)} />}
+      </>
+    );
   }
 }
 
@@ -151,10 +174,14 @@ function ScanFolders({
   settings,
   onSaved,
   onRepos,
+  refreshing,
+  onRefresh,
 }: {
   settings: Settings;
   onSaved: (s: Settings) => void;
   onRepos: (repos: Repo[]) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -169,6 +196,19 @@ function ScanFolders({
         <button className="btn-subtle" aria-expanded={open} onClick={() => setOpen(!open)}>
           Change
         </button>
+        {settings.roots.length > 0 && (
+          <>
+            {' · '}
+            <button className="btn-subtle" disabled={refreshing} onClick={onRefresh}>
+              {refreshing && (
+                <>
+                  <Spinner />{' '}
+                </>
+              )}
+              Refresh
+            </button>
+          </>
+        )}
       </p>
       {open && <RepoFolders settings={settings} onSaved={onSaved} onRepos={onRepos} />}
     </>
