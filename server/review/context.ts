@@ -164,9 +164,10 @@ ${untrusted}
 
 const FENCE = 'untrusted-pr-content';
 
-// Prior issues (#21): the PR history's decided drafts, then each GitHub review thread (its root
-// comment, replies indented). One short line each. A posted draft whose thread is listed is left
-// out: the thread says the same and has the replies.
+// Prior issues (#21): the PR history's decided drafts, then each GitHub review thread. A draft or
+// thread root is one short line; a thread's replies go in whole, indented under it (they say why a
+// point is fine, fixed or deferred). A posted draft whose thread is listed is left out: the thread
+// says the same and has the replies.
 function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
   const threadIds = new Set(threads.map((t) => String(t.id)));
   const items = [
@@ -178,22 +179,28 @@ function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
       ),
     ...threads.map((t) => {
       const where = `${span(t.path, t.startLine ?? t.line, t.line)} (GitHub thread${t.outdated ? ', outdated' : ''})`;
-      const [root = '', ...replies] = t.comments.map((c) => `${c.author}: ${firstLine(c.body)}`);
+      const [root = '', ...replies] = t.comments.map(
+        (c, i) => `${c.author}: ${i === 0 ? firstLine(c.body) : indented(c.body)}`,
+      );
       return [`- ${where} ${root}`, ...replies.map((r) => `  - ${r}`)].join('\n');
     }),
   ];
   return items.length > 0 ? items.join('\n') : '(none)';
 }
 
+// A whole reply, its later lines indented to sit under its list item.
+const indented = (text: string) => text.trim().replaceAll(/\n(?=.)/g, '\n    ');
+
 const span = (file: string, line: number, end: number) =>
   end === line ? `${file}:${line}` : `${file}:${line}-${end}`;
 
-// A short description: the first non-blank line, cut to a bounded length.
+// A short description: the first line of content (not a quote of an earlier comment or a code
+// fence, as in a GitHub suggestion), cut to a bounded length.
 function firstLine(text: string): string {
+  const lines = text.split('\n').map((l) => l.trim());
   const line =
-    text
-      .split('\n')
-      .find((l) => l.trim() !== '')
-      ?.trim() ?? '';
+    lines.find((l) => l !== '' && !l.startsWith('>') && !l.startsWith('```')) ??
+    lines.find((l) => l !== '') ??
+    '';
   return line.length > 200 ? `${line.slice(0, 199)}…` : line;
 }
