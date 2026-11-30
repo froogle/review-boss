@@ -50,7 +50,7 @@ const isDuplicate = isObjectOf<MatchOutput['duplicates'][number]>({
   of: isString,
 });
 
-const matchSpec = (): AgentSpec<MatchOutput> => ({
+export const matchSpec = (): AgentSpec<MatchOutput> => ({
   key: 'match',
   model: 'haiku',
   systemPrompt: SYSTEM_PROMPT,

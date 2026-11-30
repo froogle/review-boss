@@ -4,7 +4,13 @@ import { isJsonObject, type JsonObject, parseJson, stringOrEmpty } from '../json
 import { messageEntries, MessageUsage, tokenCounts } from './claudeMessages';
 import { allowRules, DEFAULT_TOOLS, reviewerSettings } from './reviewerPolicy';
 import { createRunner, type Run } from './runLifecycle';
-import type { AgentInput, AgentRunner, AgentSpec, Usage } from './runner';
+import {
+  type AgentInput,
+  type AgentRunner,
+  type AgentSpec,
+  DEFAULT_EFFORT,
+  type Usage,
+} from './runner';
 import type { SpawnAgent } from './spawn';
 
 // The v1 AgentRunner backend: one `claude -p --output-format stream-json` child per run,
@@ -22,9 +28,11 @@ export function createCliRunner(opts: CliRunnerOptions): AgentRunner {
 
 function launch(opts: CliRunnerOptions, spec: AgentSpec, input: AgentInput, run: Run) {
   const { cwd } = input;
+  // The CLI ranks CLAUDE_CODE_EFFORT_LEVEL above --effort, so it must not reach claude.
+  const { CLAUDE_CODE_EFFORT_LEVEL: _, ...env } = opts.env ?? {};
   const child = opts.spawn('claude', buildArgs(spec, input, opts), {
     cwd,
-    env: { ...opts.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+    env: { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
   });
   let exited = false;
   run.onEnd((status) => status === 'error' && !exited && child.kill('SIGTERM'));
@@ -166,6 +174,8 @@ function buildArgs(spec: AgentSpec, input: AgentInput, opts: CliRunnerOptions): 
     input.prompt,
     '--model',
     spec.model,
+    '--effort',
+    spec.effort ?? DEFAULT_EFFORT,
     '--output-format',
     'stream-json',
     '--verbose',
