@@ -9,6 +9,7 @@ import {
   type ReviewEvent,
   type ReviewPreview,
 } from './api';
+import { Markdown } from './Markdown';
 import { MarkdownField } from './MarkdownField';
 import { Spinner } from './Spinner';
 
@@ -29,8 +30,9 @@ export function RunningNotice({ running }: { running: boolean }): ReactNode {
   );
 }
 
-// The fully editable review preview (spec §10): the summary, each inline comment and the review
-// type, posted only when Post review is pressed. `previous`: reviews already posted for this
+// The review preview (spec §10): the editable summary, the inline comments (read-only, grouped by
+// file: a comment is edited through its draft, #15) and the review type, posted only when Post
+// review is pressed. `previous`: reviews already posted for this
 // session; posting another one has to be asked for.
 export function ReviewPreviewForm({
   sessionId,
@@ -47,7 +49,6 @@ export function ReviewPreviewForm({
   onPosted: (review: PostedReview) => void;
   onCancel: () => void;
 }): JSX.Element {
-  const [comments, setComments] = useState<PreviewComment[]>(preview.comments);
   const [body, setBody] = useState(preview.body);
   const [event, setEvent] = useState<ReviewEvent>('COMMENT');
   const [another, setAnother] = useState(false);
@@ -60,7 +61,13 @@ export function ReviewPreviewForm({
       aria-label="Review preview"
       onSubmit={(e) => {
         e.preventDefault();
-        void post({ event, body, comments, summaryDraftIds: preview.summaryDraftIds, another });
+        void post({
+          event,
+          body,
+          comments: preview.comments,
+          summaryDraftIds: preview.summaryDraftIds,
+          another,
+        });
       }}
     >
       <h2>Review preview</h2>
@@ -75,18 +82,12 @@ export function ReviewPreviewForm({
         disabled={posting}
         onChange={setBody}
       />
-      <InlineComments
-        comments={comments}
-        disabled={posting}
-        onEdit={(i, v) => setComments((cs) => cs.map((x, j) => (j === i ? { ...x, body: v } : x)))}
-      />
+      <InlineComments comments={preview.comments} />
       <ReviewType event={event} disabled={posting} ownPr={preview.ownPr} onChange={setEvent} />
       <PostActions
         posting={posting}
         error={error}
-        canPost={
-          !agentsRunning && (!last || another) && comments.every((c) => c.body.trim() !== '')
-        }
+        canPost={!agentsRunning && (!last || another)}
         onCancel={onCancel}
       />
     </form>
@@ -159,26 +160,21 @@ function PostActions({
   );
 }
 
-// Each inline comment of the review, editable.
-function InlineComments({
-  comments,
-  disabled,
-  onEdit,
-}: {
-  comments: PreviewComment[];
-  disabled: boolean;
-  onEdit: (index: number, body: string) => void;
-}) {
+// The review's inline comments, read-only and grouped by file, in the order they are posted.
+function InlineComments({ comments }: { comments: PreviewComment[] }) {
   if (comments.length === 0) return <p className="muted">No inline comments.</p>;
-  return comments.map((c, i) => (
-    <MarkdownField
-      key={i}
-      heading={<span className="location">{where(c)}</span>}
-      label={`Comment on ${where(c)}`}
-      value={c.body}
-      disabled={disabled}
-      onChange={(v) => onEdit(i, v)}
-    />
+  const byFile = new Map<string, PreviewComment[]>();
+  for (const c of comments) byFile.set(c.path, [...(byFile.get(c.path) ?? []), c]);
+  return [...byFile].map(([path, cs]) => (
+    <section key={path} aria-label={path} className="stack">
+      <h3 className="location">{path}</h3>
+      {cs.map((c) => (
+        <article key={c.draftIds.join(',')} aria-label={`Comment on ${where(c)}`} className="stack">
+          <span className="location muted">{where(c)}</span>
+          <Markdown>{c.body}</Markdown>
+        </article>
+      ))}
+    </section>
   ));
 }
 

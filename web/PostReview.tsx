@@ -19,8 +19,10 @@ function Elapsed() {
 }
 
 // Spec §10: Claude consolidation (falling back to the plain drafts if it fails or is
-// skipped), then a fully editable preview, posted only on explicit confirm. `onPosted`: the
-// review went out, so its drafts are posted now (#20) and the queue should load them again.
+// skipped), then the preview, posted only on explicit confirm. The drafts panel footer holds the
+// Post review… button and what was posted last; the posting itself happens in a modal (#15).
+// `onPosted`: the review went out, so its drafts are posted now (#20) and the queue should load
+// them again.
 export function PostReview({
   sessionId,
   onPosted,
@@ -29,19 +31,120 @@ export function PostReview({
   onPosted: () => void;
 }): JSX.Element {
   const [polishMine, setPolishMine] = useState(false);
+  const [open, setOpen] = useState(false);
   const agentsRunning = useAgentsRunning(sessionId);
-  const { phase, setPhase, consolidate, openPlain } = usePostingPhase(sessionId, polishMine);
+  const [last, setLast] = useState<PostedReview | null>(null);
+  useEffect(() => {
+    void (async () => {
+      try {
+        const posted = await getJson<PostedReview[]>(`/api/sessions/${sessionId}/posted-reviews`);
+        setLast((current) => current ?? posted.at(-1) ?? null);
+      } catch {
+        // Only the footer's "posted" line is missing then; the modal reports its own load errors.
+      }
+    })();
+  }, [sessionId]);
 
-  if (phase.kind === 'closed') {
-    return (
+  return (
+    <div className="stack">
       <PostStart
         agentsRunning={agentsRunning}
         polishMine={polishMine}
         onPolishMine={setPolishMine}
-        onStart={() => void consolidate()}
+        onStart={() => setOpen(true)}
       />
-    );
-  }
+      {last && (
+        <p role="status">
+          Posted ✓{' '}
+          <a href={last.url} target="_blank" rel="noreferrer">
+            View on GitHub
+          </a>
+        </p>
+      )}
+      {open && (
+        <PostReviewDialog
+          sessionId={sessionId}
+          polishMine={polishMine}
+          agentsRunning={agentsRunning}
+          onPosted={(review) => {
+            setLast(review);
+            onPosted();
+          }}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+// The posting flow in a native modal <dialog> (backdrop, focus trap, Escape to close), opened on
+// mount: consolidation (or the plain drafts), the preview, then the posted review's link.
+// Closing it (Cancel, Close or Escape) unmounts it, which stops a running consolidation.
+function PostReviewDialog({
+  sessionId,
+  polishMine,
+  agentsRunning,
+  onPosted,
+  onClose,
+}: {
+  sessionId: number;
+  polishMine: boolean;
+  agentsRunning: boolean;
+  onPosted: (review: PostedReview) => void;
+  onClose: () => void;
+}): JSX.Element {
+  const ref = useRef<HTMLDialogElement>(null);
+  const { phase, setPhase, consolidate, openPlain } = usePostingPhase(sessionId, polishMine);
+  useEffect(() => {
+    ref.current?.showModal();
+    void consolidate();
+    // Once, on opening: consolidate starts a new run each time it is called.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when the modal opens
+  }, []);
+  const close = () => ref.current?.close();
+
+  return (
+    <dialog
+      ref={ref}
+      className="panel post-dialog stack"
+      aria-label="Post review"
+      onClose={onClose}
+    >
+      <PhaseView
+        phase={phase}
+        sessionId={sessionId}
+        agentsRunning={agentsRunning}
+        consolidate={consolidate}
+        openPlain={openPlain}
+        onPosted={(review) => {
+          setPhase({ kind: 'posted', review });
+          onPosted(review);
+        }}
+        onClose={close}
+      />
+    </dialog>
+  );
+}
+
+// What the modal shows in each phase of posting.
+function PhaseView({
+  phase,
+  sessionId,
+  agentsRunning,
+  consolidate,
+  openPlain,
+  onPosted,
+  onClose,
+}: {
+  phase: Phase;
+  sessionId: number;
+  agentsRunning: boolean;
+  consolidate: () => Promise<void>;
+  openPlain: () => Promise<void>;
+  onPosted: (review: PostedReview) => void;
+  onClose: () => void;
+}): JSX.Element | null {
+  if (phase.kind === 'closed') return null;
   if (phase.kind === 'consolidating') return <Consolidating onSkip={() => void openPlain()} />;
   if (phase.kind === 'consolidateFailed') {
     return (
@@ -68,41 +171,43 @@ export function PostReview({
   }
   if (phase.kind === 'posted') {
     return (
-      <p role="status">
-        Review posted.{' '}
-        <a href={phase.review.url} target="_blank" rel="noreferrer">
-          View on GitHub
-        </a>
-      </p>
+      <div className="stack">
+        <p role="status">
+          Review posted.{' '}
+          <a href={phase.review.url} target="_blank" rel="noreferrer">
+            View on GitHub
+          </a>
+        </p>
+        <div className="row">
+          <button onClick={onClose}>Close</button>
+        </div>
+      </div>
     );
   }
-
   return (
     <ReviewPreviewForm
       sessionId={sessionId}
       preview={phase.preview}
       previous={phase.previous}
       agentsRunning={agentsRunning}
-      onPosted={(review) => {
-        setPhase({ kind: 'posted', review });
-        onPosted();
-      }}
-      onCancel={() => setPhase({ kind: 'closed' })}
+      onPosted={onPosted}
+      onCancel={onClose}
     />
   );
 }
 
-// Where posting is: from consolidating the drafts (or loading them as they are) to the editable
-// preview and the posted review. Leaving the drafts panel stops a consolidation.
+type Phase =
+  | { kind: 'closed' }
+  | { kind: 'consolidating' }
+  | { kind: 'consolidateFailed'; error: string }
+  | { kind: 'loading' }
+  | { kind: 'loadFailed'; error: string }
+  | { kind: 'editing'; preview: ReviewPreview; previous: PostedReview[] }
+  | { kind: 'posted'; review: PostedReview };
+
+// Where posting is: from consolidating the drafts (or loading them as they are) to the preview
+// and the posted review. Closing the modal (or leaving the drafts panel) stops a consolidation.
 function usePostingPhase(sessionId: number, polishMine: boolean) {
-  type Phase =
-    | { kind: 'closed' }
-    | { kind: 'consolidating' }
-    | { kind: 'consolidateFailed'; error: string }
-    | { kind: 'loading' }
-    | { kind: 'loadFailed'; error: string }
-    | { kind: 'editing'; preview: ReviewPreview; previous: PostedReview[] }
-    | { kind: 'posted'; review: PostedReview };
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
   const abort = useRef<AbortController | null>(null);
 

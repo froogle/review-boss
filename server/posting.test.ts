@@ -203,7 +203,7 @@ describe('consolidated preview', () => {
 
   it("only typo-fixes the user's comments unless Polish mine too is ticked", async () => {
     const { addDraft, consolidate } = await openSession(
-      consolidated({ summary: '', comments: [], summaryDraftIds: [] }),
+      consolidated({ summary: '', comments: [] }),
     );
     await addDraft({ file: 'src/long.txt', line: 2, body: 'Hi' });
 
@@ -217,7 +217,7 @@ describe('consolidated preview', () => {
 
   it("keeps draft text inside the fence even when it contains the fence's closing tag", async () => {
     const { addDraft, consolidate } = await openSession(
-      consolidated({ summary: '', comments: [], summaryDraftIds: [] }),
+      consolidated({ summary: '', comments: [] }),
     );
     await addDraft({
       file: 'src/long.txt',
@@ -291,9 +291,7 @@ describe('consolidated preview', () => {
   });
 
   it('skips the agent when there are no accepted drafts', async () => {
-    const { consolidate } = await openSession(
-      consolidated({ summary: 'x', comments: [], summaryDraftIds: [] }),
-    );
+    const { consolidate } = await openSession(consolidated({ summary: 'x', comments: [] }));
 
     const res = await consolidate();
 
@@ -564,7 +562,6 @@ describe('posting a review', () => {
       id: huge,
       url: 'https://github.com/x',
       comments: [],
-      summaryDraftIds: [],
     });
 
     expect(

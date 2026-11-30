@@ -2904,6 +2904,25 @@ ul.rules-used code {
   font-size: var(--fs-md);
   color: var(--text-strong);
 }
+/* Posting a review (#15): a large native modal <dialog>, centred over the whole app. */
+.post-dialog {
+  width: min(960px, 92vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: var(--sp-4);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 35%, transparent);
+}
+.post-dialog::backdrop {
+  background: color-mix(in srgb, var(--shadow) 45%, transparent);
+}
+.post-dialog h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-strong);
+}
 /* An agent's prompt (#45): a large dialog over the main area, next to the rail. The read-only
    text is greyed out around the editable part. */
 .prompt-dialog {
