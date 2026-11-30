@@ -23,7 +23,7 @@ flowchart LR
     review --> infra
     agents --> infra
   end
-  shared[shared/<br/>themes · errors · review]
+  shared[shared/<br/>themes · errors · review · fuzzy]
   API -- "HTTP /api, SSE" --> routes
   API -. "import type" .-> features
   UI --> shared
@@ -47,15 +47,15 @@ anything that changes independently.
 
 ## Top-level folders
 
-| Folder           | Runtime                                   | Responsibility                                                                                                                   |
-| ---------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `server/`        | Node.js (run from source with `tsx`)      | HTTP API, sessions, agents, persistence                                                                                          |
-| `web/`           | browser (bundled by Vite into `web/dist`) | the UI                                                                                                                           |
-| `shared/`        | both                                      | pure code both runtimes use: the theme list, error helpers, the own-PR approve message. Imports nothing from `server/` or `web/` |
-| `scripts/`       | Node.js                                   | development scripts (dev server, install, contrast check, Monaco smoke test)                                                     |
-| `bin/`           | shell                                     | the `review-boss` launcher                                                                                                       |
-| `test/fixtures/` | –                                         | recorded claude transcripts and diagram fixtures replayed by tests                                                               |
-| `docs/`          | –                                         | ADRs, engineering docs, agent-skill docs, screenshots                                                                            |
+| Folder           | Runtime                                   | Responsibility                                                                                                                                         |
+| ---------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server/`        | Node.js (run from source with `tsx`)      | HTTP API, sessions, agents, persistence                                                                                                                |
+| `web/`           | browser (bundled by Vite into `web/dist`) | the UI                                                                                                                                                 |
+| `shared/`        | both                                      | pure code both runtimes use: the theme list, error helpers, the own-PR approve message, the fuzzy name match. Imports nothing from `server/` or `web/` |
+| `scripts/`       | Node.js                                   | development scripts (dev server, install, contrast check, Monaco smoke test)                                                                           |
+| `bin/`           | shell                                     | the `review-boss` launcher                                                                                                                             |
+| `test/fixtures/` | –                                         | recorded claude transcripts and diagram fixtures replayed by tests                                                                                     |
+| `docs/`          | –                                         | ADRs, engineering docs, agent-skill docs, screenshots                                                                                                  |
 
 ## Server modules
 

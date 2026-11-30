@@ -45,6 +45,19 @@ describe('GET /api/repos', () => {
     expect(repos[0]).toMatchObject({ name: 'alpha', lastOpened: null });
     await app.close();
   });
+
+  it('rescans on every request: a repo added on disk appears and a removed one is gone', async () => {
+    makeRepo(join(root, 'alpha'));
+    makeRepo(join(root, 'beta'));
+    const app = buildApp({ home, roots: [root] });
+    expect((await listRepos(app)).map((r) => r.name)).toEqual(['alpha', 'beta']);
+
+    makeRepo(join(root, 'gamma'));
+    rmSync(join(root, 'alpha'), { recursive: true, force: true });
+
+    expect((await listRepos(app)).map((r) => r.name)).toEqual(['beta', 'gamma']);
+    await app.close();
+  });
 });
 
 describe('POST /api/repos/open', () => {

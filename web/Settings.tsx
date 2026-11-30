@@ -10,7 +10,7 @@ import { Spinner } from './Spinner';
 // cached in localStorage so web/index.html's inline script can apply them before first paint
 // (keep CACHE_KEY in sync there); the server (GET/PUT /api/settings) is the source of truth.
 
-interface Settings {
+export interface Settings {
   theme: string;
   fontScale: number;
   roots: string[];
@@ -34,9 +34,15 @@ function cache(theme: string, fontScale: number) {
 
 const put = (patch: Partial<Settings>) => putJson<Settings>('/api/settings', patch);
 
-export function SettingsButton({ onRepos }: { onRepos: (repos: Repo[]) => void }): JSX.Element {
+// The gear and its popover; the settings themselves come from useSettings, held by the app.
+export function SettingsButton({
+  settings,
+  setSettings,
+  error,
+  change,
+  onRepos,
+}: SettingsState & { onRepos: (repos: Repo[]) => void }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const { settings, setSettings, error, change } = useSettings();
   const gear = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -136,8 +142,16 @@ function SettingsSections({
   );
 }
 
-// The settings, from the server; `change` applies a new theme or text size and saves it.
-function useSettings() {
+interface SettingsState {
+  settings: Settings | null;
+  setSettings: (s: Settings) => void;
+  error: string | null;
+  change: (patch: { theme: string } | { fontScale: number }) => void;
+}
+
+// The settings, from the server; `change` applies a new theme or text size and saves it. The app
+// holds the one copy (#34) and hands it to the gear.
+export function useSettings(): SettingsState {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -180,7 +194,13 @@ function GearIcon() {
   );
 }
 
-function RepoFolders({
+// The saved folders and depth, for telling when they change.
+function folders(s: Settings): string {
+  return `${s.roots.join('\n')}\n${s.scanDepth}`;
+}
+
+// The repo-folder form; also shown on the picker under Change (#36).
+export function RepoFolders({
   settings,
   onSaved,
   onRepos,
@@ -188,12 +208,27 @@ function RepoFolders({
   settings: Settings;
   onSaved: (s: Settings) => void;
   onRepos: (repos: Repo[]) => void;
-}) {
+}): JSX.Element {
   const [roots, setRoots] = useState(settings.roots.join('\n'));
   const [depth, setDepth] = useState(String(settings.scanDepth));
   const [busy, setBusy] = useState<'save' | 'scan' | null>(null);
   const [error, setError] = useState<{ field?: string | undefined; message: string } | null>(null);
   const [found, setFound] = useState<string | null>(null);
+  // The form shows the folders as last saved (#27). Saved elsewhere (the other folder form), they
+  // also drop this form's old result; this form's own save keeps its result.
+  const [shown, setShown] = useState(folders(settings));
+  function show(s: Settings) {
+    setShown(folders(s));
+    setRoots(s.roots.join('\n'));
+    setDepth(String(s.scanDepth));
+  }
+  if (shown !== folders(settings)) {
+    show(settings);
+    setError(null);
+    setFound(null);
+  }
+  const headingId = useId();
+  const helpId = useId();
 
   async function rescan() {
     const repos = await getJson<Repo[]>('/api/repos');
@@ -227,14 +262,16 @@ function RepoFolders({
       .map((r) => r.trim())
       .filter(Boolean);
     void run('save', async () => {
-      onSaved(await put({ roots: list, scanDepth: Number(depth) }));
+      const saved = await put({ roots: list, scanDepth: Number(depth) });
+      show(saved);
+      onSaved(saved);
       await rescan();
     });
   }
 
   return (
-    <section className="settings-section" aria-labelledby="settings-folders">
-      <h3 id="settings-folders">Repos</h3>
+    <section className="settings-section" aria-labelledby={headingId}>
+      <h3 id={headingId}>Repos</h3>
       <form className="stack" onSubmit={save}>
         <label className="stack">
           <span>Repo folders</span>
@@ -244,11 +281,11 @@ function RepoFolders({
             value={roots}
             spellCheck={false}
             aria-invalid={error?.field === 'roots' || undefined}
-            aria-describedby="settings-folders-help"
+            aria-describedby={helpId}
             onChange={(e) => setRoots(e.target.value)}
           />
         </label>
-        <small id="settings-folders-help" className="muted">
+        <small id={helpId} className="muted">
           Absolute paths, one per line. Only git repos inside these folders are listed.
         </small>
         <label className="row">
