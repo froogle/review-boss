@@ -10,18 +10,19 @@ import {
 } from 'react';
 
 import { errorMessage } from '../shared/errors';
+import { type NodeFindings, nodeFindings } from '../shared/nodeFindings';
 import {
   type AgentRun,
   type Diagram,
   type DiagramLayout,
   type DiagramNode,
   type Draft,
+  type Finding,
   getJson,
   type SessionDiagram,
 } from './api';
 import { type Expansion, ExpansionStatus, useExpansion } from './diagramExpansion';
 import { DiagramSteps } from './DiagramSteps';
-import { type NodeFindings, nodeFindings } from './nodeFindings';
 import { RegenerateMapButton } from './RegenerateMapButton';
 import { useSessionEvents } from './sessionEvents';
 import { useSessionWords } from './sessionWords';
@@ -105,7 +106,7 @@ function DiagramView({
   onOpenNode,
 }: {
   graph: Diagram;
-  findings: Map<string, NodeFindings>;
+  findings: Map<string, NodeFindings<Finding>>;
   userLayout: UserLayout;
   expansion: Expansion;
   openNodeId: string | null;

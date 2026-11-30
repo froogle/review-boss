@@ -8,12 +8,12 @@ import {
 } from '@xyflow/react';
 import type { JSX } from 'react';
 
-import type { DiagramNode } from './api';
+import type { NodeFindings } from '../shared/nodeFindings';
+import type { DiagramNode, Finding } from './api';
 import { type GroupBox, type Lane, NODE_HEIGHT, NODE_WIDTH } from './diagramLayout';
 import { type Summary, summaryId } from './diagramLod';
 import { FindingBadges } from './FindingBadges';
 import { KindIcon } from './KindIcon';
-import type { NodeFindings } from './nodeFindings';
 import { Spinner } from './Spinner';
 
 // The React Flow nodes of the diagram: lanes, group boxes, collapsed groups and the cards.
@@ -25,7 +25,7 @@ type NodeData = DiagramNode & {
   findingsOpen: false | 'below' | 'above'; // this node's findings list is open (one at a time)
   onToggleFindings: (id: string, above: boolean) => void;
   onCloseFindings: () => void;
-  findings?: NodeFindings | undefined;
+  findings?: NodeFindings<Finding> | undefined;
   onOpen?: (node: DiagramNode) => void;
   onExpand?: ((node: DiagramNode) => void) | undefined;
 };

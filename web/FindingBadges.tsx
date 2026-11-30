@@ -1,7 +1,8 @@
 import { NodeToolbar, Position } from '@xyflow/react';
 import type { JSX, MouseEvent } from 'react';
 
-import { type NodeFindings, SEVERITIES } from './nodeFindings';
+import { type NodeFindings, SEVERITIES } from '../shared/nodeFindings';
+import type { Finding } from './api';
 import { useReviewFocus } from './reviewFocus';
 
 // Popover height (styles.css ul.finding-popover max-height) plus its offset: when there's less
@@ -26,7 +27,7 @@ export function FindingBadges({
   onJumped,
 }: {
   label: string;
-  findings: NodeFindings;
+  findings: NodeFindings<Finding>;
   open: boolean;
   above?: boolean;
   onToggle: (above: boolean) => void;

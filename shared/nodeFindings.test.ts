@@ -1,84 +1,37 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AgentRun, DiagramNode, Draft, Finding } from './api';
-import { nodeFindings } from './nodeFindings';
+import {
+  type MatchedDraft,
+  type MatchedFinding,
+  type MatchedNode,
+  type MatchedRun,
+  nodeFindings,
+  type Severity,
+} from './nodeFindings';
 
-const node = (id: string, files: string[], changed = true): DiagramNode => ({
-  id,
-  label: id,
-  kind: 'service',
-  files,
-  changed,
-});
+const node = (id: string, files: string[]): MatchedNode => ({ id, files });
 
 let nextId = 1;
-const finding = (
-  file: string,
-  severity: Finding['severity'],
-  title = `${severity} in ${file}`,
-): Finding => ({
+const finding = (file: string, severity: Severity): MatchedFinding => ({
   id: nextId++,
   severity,
   file,
-  line: 10,
-  endLine: null,
-  title,
-  body: 'why',
-  suggestedFix: null,
 });
 
 const run = (
   id: number,
   agentKey: string,
-  findings: Finding[],
-  status: AgentRun['status'] = 'done',
-): AgentRun => ({
+  findings: MatchedFinding[],
+  status = 'done',
+): MatchedRun<MatchedFinding> => ({
   id,
-  sessionId: 1,
   agentKey,
   name: agentKey.charAt(0).toUpperCase() + agentKey.slice(1),
-  model: 'sonnet',
   status,
-  step: null,
-  verdict: status === 'done' ? 'clean' : null,
-  startedAt: '2026-11-28T12:00:00.000Z',
-  finishedAt: null,
-  inputTokens: 0,
-  outputTokens: 0,
-  costUsd: null,
-  summary: null,
-  error: null,
-  extraInstructions: null,
   findings,
-  rulesUsed: [],
-  rulesSent: [],
 });
 
-const draftFor = (f: Finding, state: Draft['state']): Draft => ({
-  id: f.id + 1000,
-  sessionId: 1,
-  origin: 'agent',
-  agentRunId: 1,
-  findingId: f.id,
-  agentKey: 'security',
-  agentName: 'Security',
-  state,
-  file: f.file,
-  line: f.line,
-  endLine: f.line,
-  body: f.title,
-  suggestedFix: null,
-  anchoredSha: 'abc',
-  onDiff: true,
-  stale: false,
-  githubCommentId: null,
-  duplicateOfDraftId: null,
-  duplicateOfThreadId: null,
-  followUp: null,
-  duplicateOf: null,
-  thread: null,
-  severity: f.severity,
-});
+const draftFor = (f: MatchedFinding, state: string): MatchedDraft => ({ findingId: f.id, state });
 
 describe('nodeFindings', () => {
   it('gives a node the findings in its files, with the worst severity and a count per severity', () => {

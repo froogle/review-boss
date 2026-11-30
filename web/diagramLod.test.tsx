@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Diagram } from './api';
+import type { NodeFindings } from '../shared/nodeFindings';
+import type { Diagram, Finding } from './api';
 import {
   arrange,
   type Arranged,
@@ -18,7 +19,6 @@ import {
   SUMMARY_WIDTH,
   visibleMap,
 } from './diagramLod';
-import type { NodeFindings } from './nodeFindings';
 import { fdnLayered, fdnNested, withId } from './testing/diagramFixtures';
 
 // The order Array#sort gives strings by default (UTF-16 code units).
@@ -62,7 +62,7 @@ describe('level of detail by zoom (#35)', () => {
 
   it('sums up a collapsed group: member count, changed members and their findings', async () => {
     const a = await arranged(fdnNested);
-    const nf = (worst: 'major' | 'minor', id: number): NodeFindings => ({
+    const nf = (worst: 'major' | 'minor', id: number): NodeFindings<Finding> => ({
       worst,
       counts: {
         blocker: 0,

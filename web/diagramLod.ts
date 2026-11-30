@@ -1,4 +1,5 @@
-import type { DiagramEdge } from './api';
+import { type NodeFindings, SEVERITIES } from '../shared/nodeFindings';
+import type { DiagramEdge, Finding } from './api';
 import {
   type Arranged,
   type Box,
@@ -9,7 +10,6 @@ import {
   NODE_WIDTH,
   type PlacedNode,
 } from './diagramLayout';
-import { type NodeFindings, SEVERITIES } from './nodeFindings';
 
 // Level of detail by zoom (#35, semantic zoom). Zoomed far out, the top-level groups are drawn
 // collapsed: one compact box each (compactMap, #42), with its label, member count, changed marker
@@ -56,7 +56,7 @@ export function collapsedGroups(
 export interface Summary extends GroupBox {
   count: number;
   changed: number;
-  findings?: NodeFindings | undefined;
+  findings?: NodeFindings<Finding> | undefined;
 }
 
 // A drawn link between two visible things (cards, or collapsed groups as `group:<id>`): the map's
@@ -84,7 +84,7 @@ export function visibleMap(
   a: Arranged,
   collapsed: Set<string>,
   edges: DiagramEdge[],
-  findings?: Map<string, NodeFindings>,
+  findings?: Map<string, NodeFindings<Finding>>,
 ): VisibleMap {
   // The outermost collapsed group around (or at) a group, if any.
   const hiddenIn = (group: string | undefined) =>
@@ -136,7 +136,9 @@ export function visibleMap(
   return { nodes, groups, summaries, edges: visibleEdges, rep };
 }
 
-function mergeFindings(all: (NodeFindings | undefined)[]): NodeFindings | undefined {
+function mergeFindings(
+  all: (NodeFindings<Finding> | undefined)[],
+): NodeFindings<Finding> | undefined {
   const byId = new Map(all.flatMap((f) => f?.findings ?? []).map((f) => [f.id, f]));
   const findings = [...byId.values()].toSorted(
     (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity),
