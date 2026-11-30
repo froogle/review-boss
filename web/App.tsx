@@ -6,7 +6,7 @@ import { RepoStart } from './RepoStart';
 import { SessionCard } from './SessionCard';
 import { RecreateWorkspace } from './SessionCreation';
 import { SessionView } from './SessionView';
-import { SettingsButton } from './Settings';
+import { SettingsButton, useSettings } from './Settings';
 
 export function App(): JSX.Element {
   const [repos, setRepos] = useState<Repo[] | null>(null);
@@ -15,6 +15,7 @@ export function App(): JSX.Element {
   const [sessionsError, setSessionsError] = useState<string | null>(null);
   const [current, setCurrent] = useState<Repo | null>(null);
   const [session, setSession] = useState<Session | null>(null);
+  const settingsState = useSettings();
 
   function loadRepos() {
     setRepos(null);
@@ -40,7 +41,7 @@ export function App(): JSX.Element {
   }
 
   // In a session the gear sits in the session header; elsewhere at the page's top right (#36).
-  const settings = <SettingsButton onRepos={setRepos} />;
+  const settings = <SettingsButton {...settingsState} onRepos={setRepos} />;
   const inSession = session?.worktreeOk === true;
   const removeSession = (id: number) => setSessions((list) => list.filter((x) => x.id !== id));
   return (

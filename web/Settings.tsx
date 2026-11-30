@@ -34,9 +34,15 @@ function cache(theme: string, fontScale: number) {
 
 const put = (patch: Partial<Settings>) => putJson<Settings>('/api/settings', patch);
 
-export function SettingsButton({ onRepos }: { onRepos: (repos: Repo[]) => void }): JSX.Element {
+// The gear and its popover; the settings themselves come from useSettings, held by the app.
+export function SettingsButton({
+  settings,
+  setSettings,
+  error,
+  change,
+  onRepos,
+}: SettingsState & { onRepos: (repos: Repo[]) => void }): JSX.Element {
   const [open, setOpen] = useState(false);
-  const { settings, setSettings, error, change } = useSettings();
   const gear = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -136,8 +142,16 @@ function SettingsSections({
   );
 }
 
-// The settings, from the server; `change` applies a new theme or text size and saves it.
-function useSettings() {
+interface SettingsState {
+  settings: Settings | null;
+  setSettings: (s: Settings) => void;
+  error: string | null;
+  change: (patch: { theme: string } | { fontScale: number }) => void;
+}
+
+// The settings, from the server; `change` applies a new theme or text size and saves it. The app
+// holds the one copy (#34) and hands it to the gear.
+export function useSettings(): SettingsState {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
 

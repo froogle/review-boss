@@ -48,9 +48,13 @@ function stubApi(initial: Partial<Saved> = {}, sessions: object[] = []) {
     ...initial,
   };
   const puts: object[] = [];
+  let gets = 0;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const route = `${init?.method ?? 'GET'} ${url}`;
-    if (route === 'GET /api/settings') return Response.json(saved);
+    if (route === 'GET /api/settings') {
+      gets += 1;
+      return Response.json(saved);
+    }
     if (route === 'PUT /api/settings') {
       const patch = parseApiJson<Partial<Saved>>(sentBody(init));
       puts.push(patch);
@@ -78,8 +82,27 @@ function stubApi(initial: Partial<Saved> = {}, sessions: object[] = []) {
     return new Response('not found', { status: 404 });
   });
   vi.stubGlobal('fetch', fetchMock);
-  return { puts };
+  return { puts, settingsGets: () => gets };
 }
+
+// An open PR session whose workspace is fine.
+const prSession = {
+  id: 1,
+  repo: '/home/me/develops/app',
+  prNumber: 7,
+  title: 'Add discounts',
+  baseSha: 'a'.repeat(40),
+  headSha: 'b'.repeat(40),
+  worktreePath: '/w',
+  status: 'open',
+  createdAt: '',
+  closedAt: null,
+  steps: [],
+  error: null,
+  worktreeOk: true,
+  rebase: null,
+  kind: 'pr',
+};
 
 async function openSettings() {
   await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -195,29 +218,23 @@ describe('settings', () => {
 
   // Fixed bottom-left, it covered the code view's controls (#36): in a session it sits in the header.
   it('sits in the session header, not over the page, in a session', async () => {
-    const session = {
-      id: 1,
-      repo: '/home/me/develops/app',
-      prNumber: 7,
-      title: 'Add discounts',
-      baseSha: 'a'.repeat(40),
-      headSha: 'b'.repeat(40),
-      worktreePath: '/w',
-      status: 'open',
-      createdAt: '',
-      closedAt: null,
-      steps: [],
-      error: null,
-      worktreeOk: true,
-      rebase: null,
-      kind: 'pr',
-    };
-    stubApi({}, [session]);
+    stubApi({}, [prSession]);
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: /^PR #7 Add discounts/ }));
 
     const header = await screen.findByRole('banner');
     expect(within(header).getByRole('button', { name: 'Settings' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Settings' })).toHaveLength(1);
+  });
+
+  // One copy of the settings, held at the top of the app (#34): moving into a session does not
+  // fetch them again.
+  it('fetches the settings once, however the screen changes', async () => {
+    const api = stubApi({}, [prSession]);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /^PR #7 Add discounts/ }));
+    await screen.findByRole('banner');
+
+    expect(api.settingsGets()).toBe(1);
   });
 });
