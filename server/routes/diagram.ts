@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 
 import { AgentRunError, runOnce } from '../agents/runOnce';
-import { addTurn, buildNodeChatPrompt, deleteTurn, listTurns, nodeChatSpec } from '../nodeChat';
+import { buildNodeChatPrompt, listTurns, nodeChatSpec, saveExchange } from '../nodeChat';
 import { expandNode } from '../review/expand';
 import { runLabel } from '../review/runNames';
 import {
@@ -105,8 +105,8 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
   );
 
   // Asks one question about a node (#42). Streams NDJSON: `{step}` progress lines, then
-  // `{answer}` or `{error}`. The question is stored when the turn starts and taken back if it
-  // fails or is cancelled (the client going away cancels the agent).
+  // `{answer}` or `{error}`. The question is stored with its answer, so a turn that fails or is
+  // cancelled (the client going away, from the start, cancels the agent) leaves nothing.
   app.post<{ Params: { id: number }; Body: { nodeId: string; message: string } }>(
     '/api/sessions/:id/diagram/chat',
     {
@@ -125,23 +125,17 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
     async (req, reply) => {
       const session = await openSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such open session' });
+      const signal = requestSignal(agentRuns, reply.raw, session.id);
       const { nodeId, message } = req.body;
       const deps = { db, exec, github, agentRuns };
       const prompt = await buildNodeChatPrompt(deps, session, nodeId, message);
       if (prompt === undefined) return reply.code(404).send({ error: 'No such diagram node' });
-      const signal = requestSignal(agentRuns, reply.raw, session.id);
 
-      const question = addTurn(db, session, nodeId, { role: 'user', text: message }, now());
       await streamAgentReply(reply, async (onStatus) => {
-        try {
-          const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
-          const { answer } = await runOnce(runner, nodeChatSpec(), input, { signal, onStatus });
-          addTurn(db, session, nodeId, { role: 'assistant', text: answer }, now());
-          return { answer };
-        } catch (e) {
-          deleteTurn(db, question);
-          throw e;
-        }
+        const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
+        const { answer } = await runOnce(runner, nodeChatSpec(), input, { signal, onStatus });
+        saveExchange(db, session, nodeId, { question: message, answer }, now());
+        return { answer };
       });
     },
   );

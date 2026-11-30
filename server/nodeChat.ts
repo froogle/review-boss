@@ -133,38 +133,29 @@ function describeNode(graph: Diagram, node: DiagramNode): string {
   ].join('\n');
 }
 
-// Appends a turn to the (session, node) thread and returns its row id. One statement, so the
-// next seq is read and taken atomically.
-export function addTurn(
+// Stores a question and its answer as the thread's next two turns, in one transaction: a
+// question is only ever kept with its answer, so a failed, cancelled or interrupted turn leaves
+// nothing behind.
+export function saveExchange(
   db: Db,
   session: Session,
   nodeId: string,
-  turn: Pick<ChatTurn, 'role' | 'text'>,
+  { question, answer }: { question: string; answer: string },
   now: Date,
-): number {
-  return Number(
-    db
-      .prepare(
-        `INSERT INTO node_chats (session_id, node_id, seq, role, text, head_sha, created_at)
-         SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM node_chats
-         WHERE session_id = ? AND node_id = ?`,
-      )
-      .run(
-        session.id,
-        nodeId,
-        turn.role,
-        turn.text,
-        session.headSha,
-        now.toISOString(),
-        session.id,
-        nodeId,
-      ).lastInsertRowid,
+): void {
+  const add = db.prepare(
+    `INSERT INTO node_chats (session_id, node_id, seq, role, text, head_sha, created_at)
+     SELECT ?, ?, COALESCE(MAX(seq), 0) + 1, ?, ?, ?, ? FROM node_chats
+     WHERE session_id = ? AND node_id = ?`,
   );
-}
-
-// Takes back a question whose turn failed or was cancelled, so no thread keeps one unanswered.
-export function deleteTurn(db: Db, id: number): void {
-  db.prepare('DELETE FROM node_chats WHERE id = ?').run(id);
+  const at = now.toISOString();
+  db.transaction(() => {
+    for (const [role, text] of [
+      ['user', question],
+      ['assistant', answer],
+    ])
+      add.run(session.id, nodeId, role, text, session.headSha, at, session.id, nodeId);
+  })();
 }
 
 export function listTurns(db: Db, sessionId: number, nodeId: string): ChatTurn[] {
