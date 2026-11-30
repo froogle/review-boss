@@ -104,4 +104,12 @@ describe('nodeFindings', () => {
     const byNode = nodeFindings([node('api', ['server/app.ts'])], [newer, old, working], []);
     expect(byNode.get('api')?.counts).toEqual({ blocker: 0, major: 0, minor: 0, nit: 1 });
   });
+
+  it('leaves out the findings of a run that is not done', () => {
+    const done = run(1, 'security', [finding('server/app.ts', 'nit')]);
+    const working = run(2, 'tests', [finding('server/app.ts', 'blocker')], 'working');
+    const failed = run(3, 'docs', [finding('server/app.ts', 'major')], 'failed');
+    const byNode = nodeFindings([node('api', ['server/app.ts'])], [done, working, failed], []);
+    expect(byNode.get('api')?.counts).toEqual({ blocker: 0, major: 0, minor: 0, nit: 1 });
+  });
 });
