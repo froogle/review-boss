@@ -465,7 +465,8 @@ describe('suppressed drafts (#22)', () => {
         line: 5,
         startLine: null,
         author: 'alice',
-        body: 'Use bind parameters here.\n\nMore.',
+        // Markup GitHub comments carry: shown as plain text, like the thread view's summary.
+        body: '<!-- bot -->\n**Use bind parameters** here.\n\nMore.',
         url: 'https://github.com/t/11',
       },
     }),
@@ -523,6 +524,8 @@ describe('suppressed drafts (#22)', () => {
     expect(fromThread.textContent).toContain('alice');
     expect(fromThread.textContent).toContain('Use bind parameters here.');
     expect(fromThread.textContent).not.toContain('More.');
+    expect(fromThread.textContent).not.toContain('<!--');
+    expect(fromThread.textContent).not.toContain('**');
     expect(
       within(fromThread)
         .getByRole('link', { name: /GitHub thread/ })

@@ -72,8 +72,9 @@ export function ReviewThreadView({
   );
 }
 
-// The first line of text in a comment, without Markdown/HTML markup (shown as plain text).
-function firstLine(body: string): string {
+// The first line of text in a comment, without Markdown/HTML markup (shown as plain text). Also
+// how the drafts panel describes what a suppressed draft repeats (#22).
+export function firstLine(body: string): string {
   // Two of these regexes backtrack quadratically only on pathological input within the one
   // comment (many `<` without a `>`, a long run of `_` inside a word); comments are short, and
   // their exact matching defines what the summary shows.

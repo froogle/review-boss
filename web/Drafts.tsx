@@ -6,6 +6,7 @@ import { DraftControls } from './DraftControls';
 import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
 import { Chevron, Location, OpenInCodeView, ReviewCardHead, splitTitle } from './ReviewCard';
 import { useReviewFocus } from './reviewFocus';
+import { firstLine } from './ReviewThreadView';
 import { useSessionWords } from './sessionWords';
 
 export function CommentForm({
@@ -195,12 +196,6 @@ function DuplicateTarget({ draft: d }: { draft: Draft }): JSX.Element {
     </span>
   );
 }
-
-const firstLine = (text: string): string =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l !== '') ?? '';
 
 // One draft: severity (or "yours"), title, where it goes, body, fix and actions. Used by the
 // queue and the full-screen code view's margin. Clicking the card (not one of its controls)

@@ -1392,6 +1392,37 @@ describe('suppressing duplicate findings (#22)', () => {
     await app.close();
   });
 
+  it("never offers a suppressed draft to match against, another agent's included", async () => {
+    const { app, session, matchPrompts } = await openMatchingSession(
+      () => [{ finding: 'F0', of: 'T11' }],
+      reviewing('Repeat'),
+    );
+    await run(app, session.id);
+    const suppressed = titled(await draftsOf(app, session.id), 'Repeat');
+    expect(suppressed.state).toBe('suppressed');
+
+    await run(app, session.id, 'performance');
+
+    expect(matchPrompts).toHaveLength(2);
+    expect(matchPrompts[1]).not.toContain(`id D${suppressed.id}:`);
+    await app.close();
+  });
+
+  it('cuts each body in the matching prompt to 1500 characters', async () => {
+    const { app, session, matchPrompts } = await openMatchingSession(() => [], reviewing('One'));
+    await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/drafts`,
+      payload: { file: 'auth.js', line: 1, body: 'y'.repeat(2000) },
+    });
+    await run(app, session.id);
+
+    const prompt = matchPrompts.at(-1) ?? '';
+    expect(prompt).toContain(`  ${'y'.repeat(1499)}…\n`);
+    expect(prompt).not.toContain('y'.repeat(1500));
+    await app.close();
+  });
+
   it('leaves suppressed drafts out of the prior issues given to reviewers', async () => {
     const { app, session, spawn } = await openMatchingSession(
       () => [{ finding: 'F0', of: 'T11' }],
