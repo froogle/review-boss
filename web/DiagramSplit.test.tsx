@@ -649,3 +649,97 @@ describe('chat turns outlive the Chat tab (integration B1)', () => {
     expect(asked('util').signal.aborted).toBe(true);
   });
 });
+
+describe('switching the open node (#49)', () => {
+  // `12px, 3.5px` as numbers.
+  const px = (s: string) => s.split(',').map((v) => Number(v.trim().replace(/px$/, '')));
+  // The viewport as drawn: React Flow's `translate(x, y) scale(k)` on its viewport element.
+  const viewport = () => {
+    const t = document.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+    const m = /translate\(([^)]*)\) scale\(([^)]*)\)/.exec(t);
+    if (!m) throw new Error(`no viewport transform in "${t}"`);
+    const [x = 0, y = x] = px(m[1] ?? '');
+    return { x, y, k: Number(m[2]), raw: t };
+  };
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // Waits until the viewport has stopped moving, and returns it.
+  async function settled() {
+    let last = '';
+    await vi.waitFor(
+      () => {
+        const now = viewport().raw;
+        const same = now === last;
+        last = now;
+        if (!same) throw new Error('still moving');
+      },
+      { timeout: 3000, interval: 100 },
+    );
+    return viewport();
+  }
+
+  it('pans to the new node at the zoom set by hand, without a second fit', async () => {
+    // A browser's ResizeObserver reports the canvas once when it starts observing: d3 needs that
+    // size to animate, and a fit from it must not follow the pan.
+    vi.stubGlobal(
+      'ResizeObserver',
+      class implements ResizeObserver {
+        constructor(private readonly cb: ResizeObserverCallback) {}
+        observe(target: Element) {
+          const contentRect = DOMRectReadOnly.fromRect({ width: 800, height: 600 });
+          const sizes = { target, contentRect, borderBoxSize: [], contentBoxSize: [] };
+          queueMicrotask(() => {
+            this.cb([{ ...sizes, devicePixelContentBoxSize: [] }], this);
+          });
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    await showDiagram();
+    const renderer = document.querySelector<HTMLElement>('.react-flow__renderer');
+    if (!renderer) throw new Error('no React Flow renderer');
+    Object.defineProperties(renderer, {
+      offsetWidth: { value: 800 },
+      offsetHeight: { value: 600 },
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    await settled();
+    await openNode('App routes');
+    await settled();
+    // Zoomed in by hand past the zoom a fit on an open node allows (at most 1).
+    await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
+    await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
+    const { k } = await settled();
+    expect(k).toBeGreaterThan(1);
+    const util = document.querySelector<HTMLElement>('.react-flow__node[data-id="util"]');
+    const at = /translate\(([^)]*)\)/.exec(util?.style.transform ?? '')?.[1];
+    if (!util || at === undefined) throw new Error('Util is not drawn');
+    const [left = 0, top = 0] = px(at);
+    const [width = 0, height = 0] = px(`${util.style.width}, ${util.style.height}`);
+    const cx = left + width / 2;
+    const cy = top + height / 2;
+    const target = { x: 400 - cx * k, y: 300 - cy * k };
+
+    const start = viewport();
+    await openNode('Util');
+    // Frames over the pan (two frames' wait, then 300 ms), then where it stops.
+    const frames = [start];
+    for (let i = 0; i < 25; i++) {
+      await sleep(20);
+      frames.push(viewport());
+    }
+    const end = await settled();
+    expect(end.x).toBeCloseTo(target.x, 1);
+    expect(end.y).toBeCloseTo(target.y, 1);
+    // Animated: part way, not there yet; at the same zoom throughout.
+    const partWay = (f: typeof start) =>
+      Math.abs(f.x - start.x) > 1 && Math.abs(f.x - target.x) > 1;
+    expect(frames.some(partWay)).toBe(true);
+    expect(frames.map((f) => f.k)).toEqual(frames.map(() => k));
+    // No second fit, nor a late one from the canvas's ResizeObserver.
+    await sleep(700);
+    expect(viewport().raw).toBe(end.raw);
+  });
+});
