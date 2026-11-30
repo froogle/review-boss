@@ -708,6 +708,16 @@ describe('GET /api/sessions/:id/diagram/chat', () => {
     await app.close();
   });
 
+  it("leaves out another session's threads on the same node", async () => {
+    const opened = await openSession(answered('Here.'));
+    const { app, session, chat } = opened;
+    const other = await secondSession(opened);
+    await chat({ nodeId: 'api', message: 'Here?' });
+    expect(await listed(app, session.id)).toEqual(['api']);
+    expect(await listed(app, other.id)).toEqual([]);
+    await app.close();
+  });
+
   it('lists none for a session without a map, and still lists after the session is closed', async () => {
     const { app, session, chat } = await openSession();
     await chat({ nodeId: 'api', message: 'Before close?' });

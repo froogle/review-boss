@@ -91,7 +91,9 @@ const cartographer: AgentRun = {
 };
 
 let expandResult: () => Promise<Response>;
-let chatNodeIds: string[]; // the nodes the server says have a chat thread (#45)
+// The list of nodes with a chat thread (#45), and the answer to each chat question.
+let chatList: () => Promise<Response>;
+let chatAnswer: () => Response;
 
 // The JSON body of a request the UI sent.
 const jsonBody = (init: RequestInit | undefined): unknown => {
@@ -110,9 +112,8 @@ function stubApi() {
         graph,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
-    if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST')
-      return new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
-    if (url === '/api/sessions/1/diagram/chat') return Response.json({ nodeIds: chatNodeIds });
+    if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST') return chatAnswer();
+    if (url === '/api/sessions/1/diagram/chat') return chatList();
     if (url === '/api/sessions/1/diagram/chat/app' && init?.method === 'DELETE')
       return new Response(null, { status: 204 });
     if (url === '/api/sessions/1/diagram/chat/app')
@@ -163,7 +164,8 @@ beforeEach(() => {
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
   expandResult = async () => new Response('not found', { status: 404 });
-  chatNodeIds = [];
+  chatList = async () => Response.json({ nodeIds: [] });
+  chatAnswer = () => new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
 });
 
 afterEach(() => {
@@ -182,6 +184,17 @@ async function showDiagram() {
 const openNode = (label: string) =>
   userEvent.click(screen.getByRole('button', { name: `Open ${label}` }));
 const codePane = () => screen.getByRole('region', { name: /^Code of / });
+// Opens a node's Chat tab from its 💬 and sends a question; returns the code pane.
+async function askAbout(label: string, question: string) {
+  await userEvent.click(screen.getByRole('button', { name: `Chat about ${label}` }));
+  const pane = codePane();
+  await userEvent.type(
+    await within(pane).findByRole('textbox', { name: `Ask about ${label}` }),
+    question,
+  );
+  await userEvent.click(within(pane).getByRole('button', { name: 'Send' }));
+  return pane;
+}
 
 describe('diagram click-to-split (spec §7 Interaction)', () => {
   it('opens a changed node as diffs of its changed files, one tab each, next to the diagram', async () => {
@@ -362,6 +375,35 @@ describe('expanding a node (spec §7)', () => {
     expect(screen.queryByText(/Finding neighbours of Util/)).toBeNull();
   });
 
+  it('marks the 💬 of a node the expansion brings back that already has a chat thread', async () => {
+    let listed: string[] = [];
+    chatList = async () => Response.json({ nodeIds: listed });
+    expandResult = async () => {
+      listed = ['cache']; // the server lists it once it is on the map again
+      return Response.json({
+        runId: 4,
+        createdAt: '2026-11-28T12:01:00.000Z',
+        layout: { positions: {}, layers: {}, groups: {} },
+        graph: {
+          nodes: [
+            ...graph.nodes,
+            { id: 'cache', label: 'Cache', kind: 'db', files: [], changed: false },
+          ],
+          edges: [...graph.edges, { from: 'util', to: 'cache' }],
+        },
+      });
+    };
+    await showDiagram();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand neighbours of Util' }));
+    expect(
+      await screen.findByRole(
+        'button',
+        { name: 'Chat about Cache (has a conversation)' },
+        { timeout: 5000 },
+      ),
+    ).toBeTruthy();
+  });
+
   it('says which node failed to expand and why', async () => {
     expandResult = async () =>
       Response.json({ error: 'Expanding failed: Timed out' }, { status: 502 });
@@ -403,7 +445,7 @@ describe('chatting about a node (#42)', () => {
   });
 
   it('marks the 💬 of each node that has a chat thread', async () => {
-    chatNodeIds = ['util'];
+    chatList = async () => Response.json({ nodeIds: ['util'] });
     await showDiagram();
     expect(
       await screen.findByRole('button', { name: 'Chat about Util (has a conversation)' }),
@@ -427,6 +469,30 @@ describe('chatting about a node (#42)', () => {
 
     await userEvent.click(within(pane).getByRole('button', { name: 'Clear' }));
     expect(await screen.findByRole('button', { name: 'Chat about App routes' })).toBeTruthy();
+  });
+
+  it('marks no 💬 when the first question fails', async () => {
+    chatAnswer = () => new Response(`${JSON.stringify({ error: 'Timed out' })}\n`);
+    await showDiagram();
+    const pane = await askAbout('App routes', 'Why?');
+    expect((await within(pane).findByRole('alert')).textContent).toMatch('Timed out');
+    expect(screen.getByRole('button', { name: 'Chat about App routes' })).toBeTruthy();
+  });
+
+  it("keeps a node's new mark when an older list of the nodes with a thread arrives after it", async () => {
+    let releaseList!: () => void;
+    const listed = new Promise<void>((r) => (releaseList = r));
+    chatList = () => listed.then(() => Response.json({ nodeIds: [] }));
+    await showDiagram();
+    const pane = await askAbout('App routes', 'Why?');
+    expect(await within(pane).findByText('It routes.')).toBeTruthy();
+    await act(async () => {
+      releaseList();
+      await listed;
+    });
+    expect(
+      screen.getByRole('button', { name: 'Chat about App routes (has a conversation)' }),
+    ).toBeTruthy();
   });
 
   it('clicking the node itself still opens its code, without a Chat tab', async () => {

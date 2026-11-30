@@ -167,17 +167,7 @@ function SessionMain({
     [files, open],
   );
   const chatNode = useCallback((node: DiagramNode) => openNode(node, true), [openNode]);
-  // The nodes with a chat thread (#45): loaded with each map, then kept up to date by the Chat
-  // tab (a first answer adds its node, Clear removes it).
-  const [chatNodeIds, setChatNodeIds] = useState<ReadonlySet<string>>(() => new Set());
-  const threadChanged = useCallback((nodeId: string, has: boolean) => {
-    setChatNodeIds((ids) => {
-      const next = new Set(ids);
-      if (has) next.add(nodeId);
-      else next.delete(nodeId);
-      return next;
-    });
-  }, []);
+  const chatNodes = useChatNodeIds(sessionId);
   // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
   const diagramDrafts = useMemo(
     () => [...drafts.drafts, ...drafts.suppressed],
@@ -190,8 +180,8 @@ function SessionMain({
         openNodeId={code?.nodeId ?? null}
         onOpenNode={openNode}
         onChatNode={chatNode}
-        chatNodeIds={chatNodeIds}
-        onChatNodeIds={setChatNodeIds}
+        chatNodeIds={chatNodes.ids}
+        onMapChange={chatNodes.reload}
         drafts={diagramDrafts}
       />
       {code && (
@@ -200,11 +190,41 @@ function SessionMain({
           files={files ?? []}
           threads={threads}
           drafts={drafts}
-          onThreadChange={threadChanged}
+          onThreadChange={chatNodes.changed}
         />
       )}
     </main>
   );
+}
+
+// The nodes of the session's map with a chat thread (#45): loaded with each map (`reload`), then
+// kept up to date by the Chat tab (`changed`: a first answer adds its node, Clear removes it).
+// Each load or change bumps `version`; a list that comes back after a newer load or change is
+// out of date and dropped.
+function useChatNodeIds(sessionId: number) {
+  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  const version = useRef(0);
+  const reload = useCallback(() => {
+    const v = ++version.current;
+    getJson<{ nodeIds: string[] }>(`/api/sessions/${sessionId}/diagram/chat`).then(
+      ({ nodeIds }) => {
+        if (version.current === v) setIds(new Set(nodeIds));
+      },
+      () => {
+        // Ignored: the dots are a hint, and the map works without them.
+      },
+    );
+  }, [sessionId]);
+  const changed = useCallback((nodeId: string, has: boolean) => {
+    version.current++;
+    setIds((old) => {
+      const next = new Set(old);
+      if (has) next.add(nodeId);
+      else next.delete(nodeId);
+      return next;
+    });
+  }, []);
+  return { ids, reload, changed };
 }
 
 // After a rebase the drafts have moved (or been flagged) and the open file's diff is stale.

@@ -47,7 +47,7 @@ export function SystemDiagram({
   onOpenNode,
   onChatNode,
   chatNodeIds,
-  onChatNodeIds,
+  onMapChange,
   drafts = [],
 }: {
   sessionId: number;
@@ -55,7 +55,7 @@ export function SystemDiagram({
   onOpenNode?: (node: DiagramNode) => void;
   onChatNode?: (node: DiagramNode) => void;
   chatNodeIds?: ReadonlySet<string>; // nodes with a chat thread: their 💬 shows a dot (#45)
-  onChatNodeIds?: (ids: ReadonlySet<string>) => void; // the list loaded with each map
+  onMapChange?: () => void; // the map was loaded or changed (the chat list follows it)
   drafts?: Draft[];
 }): JSX.Element {
   const { runs: latest } = useSessionEvents(sessionId);
@@ -81,7 +81,9 @@ export function SystemDiagram({
     [graph, runs, drafts],
   );
 
-  useChatNodeIds(sessionId, graph, onChatNodeIds);
+  useEffect(() => {
+    if (graph) onMapChange?.();
+  }, [graph, onMapChange]);
 
   const progress = mapProgress(run, diagram, words.touch);
   return (
@@ -165,28 +167,6 @@ interface StoredDiagram {
   graph?: Diagram;
   stale?: boolean;
   error?: string;
-}
-
-// The nodes with a chat thread (#45), loaded again whenever the map changes (the server only
-// lists nodes on the current map).
-function useChatNodeIds(
-  sessionId: number,
-  graph: Diagram | undefined,
-  onChatNodeIds: ((ids: ReadonlySet<string>) => void) | undefined,
-) {
-  useEffect(() => {
-    if (!graph || !onChatNodeIds) return;
-    let live = true;
-    getJson<{ nodeIds: string[] }>(`/api/sessions/${sessionId}/diagram/chat`).then(
-      ({ nodeIds }) => live && onChatNodeIds(new Set(nodeIds)),
-      () => {
-        // Ignored: the dots are a hint, and the map works without them.
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [sessionId, graph, onChatNodeIds]);
 }
 
 // The stored diagram of the Cartographer's finished run (`doneRunId`), loaded again for each new
