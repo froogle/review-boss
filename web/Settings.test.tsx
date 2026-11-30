@@ -392,7 +392,7 @@ describe('picker refresh', () => {
     expect(refresh().parentElement?.textContent).toBe(
       'Scanning /home/me/develops · depth 3 · Change · Refresh',
     );
-    expect(refresh().disabled).toBe(false);
+    expect(refresh().getAttribute('aria-disabled')).toBe('false');
     expect(spinning()).toBe(false);
 
     const next = held();
@@ -402,12 +402,45 @@ describe('picker refresh', () => {
     expect(shown()).toEqual(['alpha', 'beta']);
     expect(screen.queryByLabelText('Loading repos')).toBeNull();
     expect(spinning()).toBe(true);
-    expect(refresh().disabled).toBe(true);
+    expect(refresh().getAttribute('aria-disabled')).toBe('true');
 
     next.answer(Response.json([repo('beta'), repo('gamma')]));
     await waitFor(() => expect(shown()).toEqual(['beta', 'gamma']));
     expect(spinning()).toBe(false);
+    expect(refresh().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  // Not `disabled`: a disabled button drops keyboard focus, so it stays focusable and ignores presses.
+  it('keeps keyboard focus on Refresh while it runs and after, ignoring presses in flight', async () => {
+    let asked = 0;
+    const api = queued(() => Response.json([repo('alpha')]));
+    stubApi({}, [], () => {
+      asked += 1;
+      return api.answer();
+    });
+    render(<App />);
+    await within(picker()).findByRole('list', { name: 'Repos' });
+    refresh().focus();
+
+    const next = held();
+    api.queue.push(next.response);
+    await userEvent.keyboard('{Enter}');
+    expect(asked).toBe(2);
     expect(refresh().disabled).toBe(false);
+    expect(document.activeElement).toBe(refresh());
+
+    await userEvent.keyboard('{Enter}');
+    await userEvent.keyboard(' ');
+    expect(asked).toBe(2);
+    expect(document.activeElement).toBe(refresh());
+
+    next.answer(Response.json([repo('alpha'), repo('beta')]));
+    await waitFor(() => expect(shown()).toEqual(['alpha', 'beta']));
+    expect(spinning()).toBe(false);
+    expect(document.activeElement).toBe(refresh());
+
+    await userEvent.keyboard('{Enter}');
+    expect(asked).toBe(3);
   });
 
   it('keeps the old list when a Refresh fails, showing the error with Retry, which keeps it too', async () => {

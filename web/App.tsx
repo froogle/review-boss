@@ -199,7 +199,12 @@ function ScanFolders({
         {settings.roots.length > 0 && (
           <>
             {' · '}
-            <button className="btn-subtle" disabled={refreshing} onClick={onRefresh}>
+            {/* aria-disabled, not disabled: a disabled button would drop keyboard focus. */}
+            <button
+              className="btn-subtle"
+              aria-disabled={refreshing}
+              onClick={() => !refreshing && onRefresh()}
+            >
               {refreshing && (
                 <>
                   <Spinner />{' '}
