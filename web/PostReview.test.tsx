@@ -32,6 +32,7 @@ const plain = {
 // An accepted follow-up (#24): a reply in your thread on src/app.ts:2, answering octocat's reply.
 const followUp = (draftId: number, over: object = {}) => ({
   draftId,
+  threadNodeId: 'PRRT_1',
   body: 'It still **stands**.',
   thread: {
     missing: false,
@@ -196,6 +197,7 @@ describe('PostReview', () => {
     expect(
       within(reply).getByRole('link', { name: 'View thread on GitHub' }).getAttribute('href'),
     ).toBe('https://github.com/acme/widgets/pull/7#discussion_r101');
+    expect(within(reply).getByText('src/app.ts:2')).toBeTruthy(); // where the thread is, visibly
     expect(within(reply).getByText('stands').tagName).toBe('STRONG'); // your reply, as Markdown
     // Not among the inline comments, which are grouped by file.
     expect(
@@ -265,6 +267,44 @@ describe('PostReview', () => {
     const section = await screen.findByRole('region', { name: 'Follow-ups' });
     expect(within(section).getByText('The thread is no longer on the PR.')).toBeTruthy();
     expect(within(section).getByRole('article', { name: 'Follow-up' })).toBeTruthy();
+  });
+
+  it('posts follow-ups on different threads together', async () => {
+    const fetchMock = stubApi({
+      consolidate: async () =>
+        Response.json({
+          ...preview,
+          followUps: [followUp(7), followUp(8, { threadNodeId: 'PRRT_2' })],
+        }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByRole('region', { name: 'Follow-ups' });
+
+    expect(within(dialog()).queryByRole('alert')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+
+    await within(dialog()).findByText(/Review posted/);
+    expect(sentJson(postCalls(fetchMock)[0])).toMatchObject({ followUpDraftIds: [7, 8] });
+  });
+
+  it('names a follow-up on a whole file by its path alone', async () => {
+    const fu = followUp(7);
+    stubApi({
+      consolidate: async () =>
+        Response.json({
+          ...preview,
+          followUps: [{ ...fu, thread: { ...fu.thread, fileLevel: true } }],
+        }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    const section = await screen.findByRole('region', { name: 'Follow-ups' });
+    const reply = within(section).getByRole('article', { name: 'Follow-up on src/app.ts' });
+    expect(within(reply).getByText('src/app.ts (whole file)')).toBeTruthy();
   });
 
   it('asks for your own comments to be polished too when "Polish mine too" is ticked', async () => {

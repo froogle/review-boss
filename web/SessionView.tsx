@@ -79,7 +79,7 @@ function SessionLayout({ session: initial, onClosed, onSession, settings }: Sess
             panels={panels}
             focus={focus}
             hasFiles={(files ?? []).length > 0}
-            drafts={drafts.drafts}
+            drafts={[...drafts.drafts, ...drafts.followUps]} // follow-ups are posted too (#24)
             onClose={close}
             settings={settings}
           />

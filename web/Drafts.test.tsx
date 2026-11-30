@@ -663,14 +663,14 @@ describe('follow-ups (#23)', () => {
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toContain('noopener');
     expect(card.textContent).toContain('src/app.ts:2');
-    // Not in the queue, the posting count or the code's decorations.
+    // Not in the queue or the code's decorations; counted among the drafts, not yet to be posted (#24).
     expect(
       within(queue())
         .getAllByRole('listitem')
         .map((c) => c.textContent),
     ).toEqual([expect.stringContaining('mine')]);
     expect(screen.getByText(/drafts will be posted/).textContent).toBe(
-      '1 of 1 drafts will be posted',
+      '1 of 2 drafts will be posted',
     );
     const editor = await openFile(/src\/app\.ts/);
     expect(
@@ -678,6 +678,17 @@ describe('follow-ups (#23)', () => {
         .queryAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual(['1-1 on']);
+  });
+
+  it('counts an accepted follow-up among the drafts that will be posted, in the panel and the header', async () => {
+    stubApi([draft({ id: 4, body: 'mine' }), followUp({ state: 'accepted' })]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+    await screen.findByRole('region', { name: 'Follow-ups (1)' });
+
+    expect(screen.getByText(/drafts will be posted/).textContent).toBe(
+      '2 of 2 drafts will be posted',
+    );
+    expect(screen.getByRole('button', { name: /^Drafts/ }).textContent).toBe('Drafts 2/2');
   });
 
   it('accepts, discards and edits a follow-up like any draft', async () => {

@@ -838,4 +838,71 @@ describe('posting follow-ups', () => {
     expect((await followUpsOf(app, session.id)).map((d) => d.state)).toEqual(['posted']);
     await app.close();
   });
+
+  it('previews only accepted follow-ups and posts each whole body in its own thread, with its own reply id', async () => {
+    const threads = ['PRRT_1', 'PRRT_2', 'PRRT_3', 'PRRT_4'].map((id, i) =>
+      fakeThread(id, [
+        comment(`1${i}1`, 'me', `Issue ${i}.`),
+        comment(`1${i}2`, 'octocat', `No ${i}.`, 1),
+      ]),
+    );
+    const { app, github, session } = await openSession({
+      threads,
+      answer: (prompt) =>
+        [...prompt.matchAll(/^- id (T\d+):/gm)].map((m) => ({
+          thread: m[1],
+          stance: 'explain',
+          body: `Reply ${m[1]}.\n\nSecond paragraph ${m[1]}.`,
+        })),
+    });
+    await runReview(app, session.id);
+    const byThread = new Map(
+      (await followUpsOf(app, session.id)).map((d) => [d.followUp?.threadNodeId, d]),
+    );
+    const fu = (thread: string) => {
+      const d = byThread.get(thread);
+      if (!d) throw new Error(`expected a follow-up on ${thread}`);
+      return d;
+    };
+    await patch(app, session.id, fu('PRRT_1').id, { state: 'accepted' });
+    await patch(app, session.id, fu('PRRT_2').id, { state: 'accepted' });
+    await patch(app, session.id, fu('PRRT_3').id, { state: 'discarded' }); // PRRT_4 stays suggested
+
+    const plain = (
+      await app.inject({ method: 'GET', url: `/api/sessions/${session.id}/post-preview` })
+    ).json<ReviewPreview>();
+    const consolidated = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/sessions/${session.id}/consolidated-preview`,
+        payload: {},
+      })
+    ).json<ReviewPreview>();
+    const accepted = [fu('PRRT_1').id, fu('PRRT_2').id];
+    expect(plain.followUps.map((f) => f.draftId)).toEqual(accepted);
+    expect(consolidated.followUps.map((f) => f.draftId)).toEqual(accepted);
+
+    expect((await postPreview(app, session.id, plain)).statusCode).toBe(200);
+
+    const [sent] = github.posted;
+    expect(sent?.review.replies).toEqual([
+      { threadNodeId: 'PRRT_1', body: fu('PRRT_1').body },
+      { threadNodeId: 'PRRT_2', body: fu('PRRT_2').body },
+    ]);
+    expect(fu('PRRT_1').body).toMatch(/\n\nSecond paragraph/);
+    const [first, second] = sent?.ids.replies ?? [];
+    expect(first?.id).not.toBe(second?.id);
+    const after = new Map((await followUpsOf(app, session.id)).map((d) => [d.id, d]));
+    expect(after.get(fu('PRRT_1').id)).toMatchObject({
+      state: 'posted',
+      githubCommentId: first?.id,
+    });
+    expect(after.get(fu('PRRT_2').id)).toMatchObject({
+      state: 'posted',
+      githubCommentId: second?.id,
+    });
+    expect(after.get(fu('PRRT_3').id)?.state).toBe('discarded');
+    expect(after.get(fu('PRRT_4').id)?.state).toBe('suggested');
+    await app.close();
+  });
 });

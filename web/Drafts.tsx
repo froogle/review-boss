@@ -52,7 +52,9 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
   const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
-  const posting = postableCount(drafts.drafts);
+  // Follow-ups are posted too (#24), so they count with the drafts.
+  const counted = [...drafts.drafts, ...drafts.followUps];
+  const posting = postableCount(counted);
   const words = useSessionWords();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -79,7 +81,8 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
     <section ref={panel} className="panel">
       <h2>Drafts</h2>
       <p className="muted">
-        {posting} of {drafts.drafts.length - posted.length} drafts will be {words.published}
+        {posting} of {counted.filter((d) => d.state !== 'posted').length} drafts will be{' '}
+        {words.published}
       </p>
       {drafts.loadError !== null && (
         <p role="alert">Could not load the drafts: {drafts.loadError}</p>

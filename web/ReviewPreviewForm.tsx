@@ -213,9 +213,16 @@ function FollowUps({
       {followUps.map((f) => (
         <article key={f.draftId} aria-label={followUpLabel(f)} className="stack">
           {!f.thread.missing && (
-            <a href={f.thread.url} target="_blank" rel="noopener noreferrer">
-              View thread on GitHub
-            </a>
+            <div className="row">
+              <span className="location muted">
+                {f.thread.fileLevel
+                  ? `${f.thread.path} (whole file)`
+                  : `${f.thread.path}:${f.thread.line}`}
+              </span>
+              <a href={f.thread.url} target="_blank" rel="noopener noreferrer">
+                View thread on GitHub
+              </a>
+            </div>
           )}
           <FollowUpThreadComments thread={f.thread} />
           <strong>Your reply</strong>
