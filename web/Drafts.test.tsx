@@ -126,7 +126,13 @@ function stubApi(initial: Draft[] = []) {
           body: d.body,
           draftIds: [d.id],
         }));
-      return Response.json({ comments, body: '', summaryDraftIds: [], ownPr: false });
+      return Response.json({
+        comments,
+        body: '',
+        summaryDraftIds: [],
+        followUps: [],
+        ownPr: false,
+      });
     }
     if (url === '/api/sessions/1/posted-reviews' && method === 'GET') return Response.json([]);
     if (url === '/api/sessions/1/posted-reviews' && method === 'POST') {

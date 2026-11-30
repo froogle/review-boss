@@ -69,19 +69,27 @@ export interface ReviewThreadInput {
   line: number;
   body: string;
 }
+// A reply in an existing thread (a follow-up, #24), by the thread's node id (PRRT_…).
+export interface ReviewReplyInput {
+  threadNodeId: string;
+  body: string;
+}
 export interface ReviewPayload {
   commitSha: string;
   event: string;
   body: string;
   threads: ReviewThreadInput[];
+  replies: ReviewReplyInput[];
 }
 
 // A posted review. Ids are GitHub's fullDatabaseId (the REST id): a 64-bit number that GraphQL
-// sends as text, kept as text. `comments`: each thread's comment, in the payload's order.
+// sends as text, kept as text. `comments`: each thread's comment, and `replies`: each reply, in
+// the payload's order.
 export interface PostedReviewIds {
   id: string;
   url: string;
   comments: { id: string }[];
+  replies: { id: string }[];
 }
 
 export class GhPostError extends Error {}
@@ -98,7 +106,7 @@ export interface GitHub {
   reviewThreads(repo: RepoRow, number: number): Promise<GhReviewThread[]>;
   // The login of the user gh acts as (whose reviews these are). A PR's author is PullRequest.author.
   viewer(repo: RepoRow): Promise<string>;
-  // Posts one pending review, adds its threads, then submits it (ADR 0003). Throws GhPostError
+  // Posts one pending review, adds its threads and replies, then submits it (ADR 0003). Throws GhPostError
   // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
   postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
 }
@@ -410,6 +418,9 @@ const CREATE_REVIEW = `mutation CreateReview($input: AddPullRequestReviewInput!)
 const ADD_THREAD = `mutation AddThread($input: AddPullRequestReviewThreadInput!) {
   addPullRequestReviewThread(input: $input) { thread { comments(first: 1) { nodes { fullDatabaseId } } } }
 }`;
+const ADD_REPLY = `mutation AddReply($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId } }
+}`;
 const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
 }`;
@@ -427,7 +438,8 @@ const threadInput = (pullRequestReviewId: string, t: ReviewThreadInput) => ({
 });
 
 // Posting as a pending review (ADR 0003): create it with no event (so it stays pending), add each
-// thread in order, then submit it with the event and body. Only a review this call created is
+// thread in order, then each reply in its existing thread (a reply publishes with the review),
+// then submit it with the event and body. Threads are never resolved. Only a review this call created is
 // ever deleted: if the user already has a pending review on the PR, the create fails and theirs
 // stays as it is.
 async function postPendingReview(
@@ -462,11 +474,24 @@ async function postPendingReview(
       const first = ghObject(ghArray(nodes)[0]);
       comments.push({ id: ghString(first, 'fullDatabaseId') });
     }
+    const replies: { id: string }[] = [];
+    for (const { threadNodeId, body } of review.replies) {
+      const added = await graphql(ADD_REPLY, {
+        input: { pullRequestReviewId: reviewId, pullRequestReviewThreadId: threadNodeId, body },
+      });
+      const comment = ghPath(added, 'addPullRequestReviewThreadReply', 'comment');
+      replies.push({ id: ghString(comment, 'fullDatabaseId') });
+    }
     const submitted = await graphql(SUBMIT_REVIEW, {
       input: { pullRequestReviewId: reviewId, event: review.event, body: review.body },
     });
     const posted = ghPath(submitted, 'submitPullRequestReview', 'pullRequestReview');
-    return { id: ghString(posted, 'fullDatabaseId'), url: ghString(posted, 'url'), comments };
+    return {
+      id: ghString(posted, 'fullDatabaseId'),
+      url: ghString(posted, 'url'),
+      comments,
+      replies,
+    };
   } catch (e) {
     const message = ghErrorText(e);
     try {

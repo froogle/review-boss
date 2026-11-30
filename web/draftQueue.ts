@@ -12,7 +12,7 @@ export const where = (file: string, { line, endLine }: LineRange): string =>
 export interface DraftsApi {
   drafts: Draft[]; // every draft but the suppressed ones and the follow-ups, which are kept apart
   suppressed: Draft[]; // findings the matching agent judged repeats of a prior issue (#22)
-  // Replies to pushback on the user's GitHub threads (#23): not on a diff line, not posted yet.
+  // Replies to pushback on the user's GitHub threads (#23): not on a diff line; posted as replies (#24).
   followUps: Draft[];
   restore: (id: number) => Promise<void>; // a suppressed draft becomes a suggestion
   loadError: string | null;

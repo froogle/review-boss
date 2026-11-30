@@ -992,6 +992,7 @@ describe('prior issues (#21)', () => {
       id: '500',
       url: 'https://github.com/x',
       comments: [{ id: '11' }],
+      replies: [],
     });
     const posted = await app.inject({
       method: 'POST',
@@ -1106,6 +1107,7 @@ describe('suppressing duplicate findings (#22)', () => {
       id: '500',
       url: 'https://github.com/x',
       comments: commentIds.map((id) => ({ id })),
+      replies: [],
     });
     const posted = await app.inject({
       method: 'POST',

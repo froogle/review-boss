@@ -6,11 +6,13 @@ import {
   type PostedReview,
   postJson,
   type PreviewComment,
+  type PreviewFollowUp,
   type ReviewEvent,
   type ReviewPreview,
 } from './api';
 import { Markdown } from './Markdown';
 import { MarkdownField } from './MarkdownField';
+import { FollowUpThreadComments } from './ReviewThreadView';
 import { Spinner } from './Spinner';
 
 const EVENTS: { value: ReviewEvent; label: string }[] = [
@@ -31,8 +33,8 @@ export function RunningNotice({ running }: { running: boolean }): ReactNode {
 }
 
 // The review preview (spec §10): the editable summary, the inline comments (read-only, grouped by
-// file: a comment is edited through its draft, #15) and the review type, posted only when Post
-// review is pressed. `previous`: reviews already posted for this
+// file: a comment is edited through its draft, #15), the follow-ups under their threads (#24) and
+// the review type, posted only when Post review is pressed. `previous`: reviews already posted for this
 // session; posting another one has to be asked for.
 export function ReviewPreviewForm({
   sessionId,
@@ -56,6 +58,8 @@ export function ReviewPreviewForm({
   const [another, setAnother] = useState(false);
   const { posting, error, post } = usePosting(sessionId, onPosted, onPostFailed);
   const last = previous.at(-1);
+  const threads = preview.followUps.map((f) => f.threadNodeId);
+  const twoReplies = new Set(threads).size !== threads.length;
 
   return (
     <form
@@ -69,6 +73,7 @@ export function ReviewPreviewForm({
           body,
           comments: preview.comments,
           summaryDraftIds: preview.summaryDraftIds,
+          followUpDraftIds: preview.followUps.map((f) => f.draftId),
           another,
         });
       }}
@@ -86,11 +91,12 @@ export function ReviewPreviewForm({
         onChange={setBody}
       />
       <InlineComments comments={preview.comments} />
+      <FollowUps followUps={preview.followUps} twoReplies={twoReplies} />
       <ReviewType event={event} disabled={posting} ownPr={preview.ownPr} onChange={setEvent} />
       <PostActions
         posting={posting}
         error={error}
-        canPost={!agentsRunning && (!last || another)}
+        canPost={!agentsRunning && !twoReplies && (!last || another)}
         onCancel={onCancel}
       />
     </form>
@@ -114,6 +120,7 @@ function usePosting(
     body: string;
     comments: PreviewComment[];
     summaryDraftIds: number[];
+    followUpDraftIds: number[];
     another: boolean;
   }) {
     setPosting(true);
@@ -186,6 +193,43 @@ function InlineComments({ comments }: { comments: PreviewComment[] }) {
     </section>
   ));
 }
+
+// The accepted follow-ups (#24), each under the thread it replies in, read-only: the thread's
+// comments (the one it answers marked), then your reply. Two in one thread can't be posted together.
+function FollowUps({
+  followUps,
+  twoReplies,
+}: {
+  followUps: PreviewFollowUp[];
+  twoReplies: boolean;
+}) {
+  if (followUps.length === 0) return null;
+  return (
+    <section aria-label="Follow-ups" className="stack">
+      <h3>Follow-ups</h3>
+      {twoReplies && (
+        <p role="alert">Two follow-ups reply to one thread: discard one before posting.</p>
+      )}
+      {followUps.map((f) => (
+        <article key={f.draftId} aria-label={followUpLabel(f)} className="stack">
+          {!f.thread.missing && (
+            <a href={f.thread.url} target="_blank" rel="noopener noreferrer">
+              View thread on GitHub
+            </a>
+          )}
+          <FollowUpThreadComments thread={f.thread} />
+          <strong>Your reply</strong>
+          <Markdown>{f.body}</Markdown>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+const followUpLabel = ({ thread: t }: PreviewFollowUp) => {
+  if (t.missing) return 'Follow-up';
+  return t.fileLevel ? `Follow-up on ${t.path}` : `Follow-up on ${t.path}:${t.line}`;
+};
 
 // A review was posted for this session before: link it, and ask before posting another.
 function AlreadyPosted({

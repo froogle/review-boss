@@ -378,6 +378,22 @@ describe('ghGitHub', () => {
       ]);
     });
 
+    it('leaves out a pending comment on a later page of a thread', async () => {
+      const pending = { state: 'PENDING', publishedAt: null };
+      const long = ghThread({ comments: page([ghThreadComment('1', 'me', 'First')], true, 'k1') });
+      const later = page([
+        ghThreadComment('2', 'octocat', 'Second'),
+        ghThreadComment('3', 'me', 'Draft reply', pending),
+      ]);
+      const { exec } = stubGraphql((op) =>
+        op === 'ReviewThreads'
+          ? threadsPage(page([long]))
+          : { data: { node: { comments: later } } },
+      );
+      const [thread] = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(thread?.comments.map((c) => c.id)).toEqual(['1', '2']);
+    });
+
     it("fails with GitHub's message when the query fails", async () => {
       const { exec } = stubGraphql(() => graphqlFailure('Could not resolve to a PullRequest'));
       await expect(ghGitHub(exec, tmp).reviewThreads(repo(), 7)).rejects.toThrow(
@@ -399,6 +415,10 @@ describe('ghGitHub', () => {
           const nodes = [{ fullDatabaseId: String(comment++) }];
           return { data: { addPullRequestReviewThread: { thread: { comments: { nodes } } } } };
         }
+        if (op === 'AddReply') {
+          const reply = { comment: { fullDatabaseId: String(comment++) } };
+          return { data: { addPullRequestReviewThreadReply: reply } };
+        }
         if (op === 'SubmitReview') {
           const pullRequestReview = {
             fullDatabaseId: '9007199254740993',
@@ -416,12 +436,21 @@ describe('ghGitHub', () => {
       const answer = github();
       return (op: string) => (op === failing ? error : answer(op));
     };
-    const review = (threads: ReviewPayload['threads'] = []): ReviewPayload => ({
+    const review = (
+      threads: ReviewPayload['threads'] = [],
+      replies: ReviewPayload['replies'] = [],
+    ): ReviewPayload => ({
       commitSha: 'abc123',
       event: 'REQUEST_CHANGES',
       body: 'Needs work',
       threads,
+      replies,
     });
+    // Follow-ups: replies in existing threads, each by its thread's node id.
+    const replies = [
+      { threadNodeId: 'PRRT_1', body: 'Fair point, ignore this.' },
+      { threadNodeId: 'PRRT_2', body: '@notes.md "still" needed\n\n`x`' },
+    ];
     const threads = [
       { path: 'a.ts', startLine: 4, line: 4, body: 'One line' },
       // User text goes in the request file as it is: gh never reads it as @file or a number.
@@ -481,6 +510,7 @@ describe('ghGitHub', () => {
         id: '9007199254740993',
         url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9007199254740993',
         comments: [{ id: '9007199254741001' }, { id: '9007199254741002' }],
+        replies: [],
       });
       expect(calls.every((c) => c.cwd === '/dev/widgets')).toBe(true);
       removed('graphql-post');
@@ -515,6 +545,99 @@ describe('ghGitHub', () => {
         /^Can not approve your own pull request$/,
       );
       expect(names().slice(-2)).toEqual(['SubmitReview', 'DeleteReview']);
+    });
+
+    it('adds each reply to its thread after the new threads, then submits, and returns both sets of ids', async () => {
+      const { exec, ops } = stubGraphql(github());
+
+      const posted = await post(exec, 'replies', review(threads.slice(0, 1), replies));
+
+      expect(ops.map((o) => o.op)).toEqual([
+        'PullRequestId',
+        'CreateReview',
+        'AddThread',
+        'AddReply',
+        'AddReply',
+        'SubmitReview',
+      ]);
+      expect(ops.filter((o) => o.op === 'AddReply').map((o) => o.variables)).toEqual([
+        {
+          input: {
+            pullRequestReviewId: 'PRR_1',
+            pullRequestReviewThreadId: 'PRRT_1',
+            body: 'Fair point, ignore this.',
+          },
+        },
+        {
+          input: {
+            pullRequestReviewId: 'PRR_1',
+            pullRequestReviewThreadId: 'PRRT_2',
+            body: '@notes.md "still" needed\n\n`x`',
+          },
+        },
+      ]);
+      expect(posted.comments).toEqual([{ id: '9007199254741001' }]);
+      expect(posted.replies).toEqual([{ id: '9007199254741002' }, { id: '9007199254741003' }]);
+      removed('replies');
+    });
+
+    it('posts a review of replies only', async () => {
+      const { exec, names } = stubGraphql(github());
+      const posted = await post(exec, 'replies-only', review([], replies.slice(0, 1)));
+      expect(names()).toEqual(['PullRequestId', 'CreateReview', 'AddReply', 'SubmitReview']);
+      expect(posted).toMatchObject({ comments: [], replies: [{ id: '9007199254741001' }] });
+    });
+
+    it("deletes the pending review when a reply fails, with GitHub's message, and never submits", async () => {
+      const answer = github();
+      let n = 0;
+      const { exec, ops, names } = stubGraphql((op) =>
+        op === 'AddReply' && ++n === 2 ? graphqlFailure('Could not resolve to a node') : answer(op),
+      );
+
+      await expect(post(exec, 'reply-fails', review(threads, replies))).rejects.toThrow(
+        /^Could not resolve to a node$/,
+      );
+      expect(names()).toEqual([
+        'PullRequestId',
+        'CreateReview',
+        'AddThread',
+        'AddThread',
+        'AddReply',
+        'AddReply',
+        'DeleteReview',
+      ]);
+      expect(ops.at(-1)?.variables).toEqual({ input: { pullRequestReviewId: 'PRR_1' } });
+    });
+
+    it("deletes the pending review when a reply's id can't be read", async () => {
+      const answer = github();
+      const { exec, names } = stubGraphql((op) =>
+        op === 'AddReply'
+          ? { data: { addPullRequestReviewThreadReply: { comment: {} } } }
+          : answer(op),
+      );
+
+      await expect(post(exec, 'reply-unreadable', review([], replies))).rejects.toThrow(
+        GhPostError,
+      );
+      expect(names()).toEqual(['PullRequestId', 'CreateReview', 'AddReply', 'DeleteReview']);
+    });
+
+    it('deletes a review of replies only when GitHub refuses its submit (an empty summary, say)', async () => {
+      const { exec, names } = stubGraphql(
+        failAt('SubmitReview', graphqlFailure('Body can not be blank')),
+      );
+      const blank = { ...review([], replies.slice(0, 1)), event: 'COMMENT', body: '' };
+
+      await expect(post(exec, 'replies-blank', blank)).rejects.toThrow(/^Body can not be blank$/);
+      expect(names()).toEqual([
+        'PullRequestId',
+        'CreateReview',
+        'AddReply',
+        'SubmitReview',
+        'DeleteReview',
+      ]);
     });
 
     it("deletes nothing when the review can't be created (the user's own pending review stays)", async () => {

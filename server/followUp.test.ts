@@ -591,7 +591,7 @@ describe('pushback and the follow-up agent', () => {
   });
 });
 
-describe('posting leaves follow-ups out', () => {
+describe('posting follow-ups', () => {
   async function withAcceptedFollowUp(mine: boolean) {
     const opened = await openSession();
     const { app, session } = opened;
@@ -612,13 +612,15 @@ describe('posting leaves follow-ups out', () => {
     return { ...opened, followUp: d, preview };
   }
 
-  it('previews, consolidates and posts only the other drafts; the follow-up stays accepted', async () => {
+  it('keeps follow-ups out of the comments, summary and consolidation; one not named in followUpDraftIds stays accepted', async () => {
     const { app, github, session, followUp, preview, otherPrompts } =
       await withAcceptedFollowUp(true);
 
     const p = await preview();
     expect(p.comments.map((c) => c.body)).toEqual(['Mine']);
-    expect(JSON.stringify(p)).not.toContain('Still stands');
+    // The preview lists the follow-up apart (#24): never in the comments or the summary.
+    const { comments, body, summaryDraftIds } = p;
+    expect(JSON.stringify({ comments, body, summaryDraftIds })).not.toContain('Still stands');
 
     otherPrompts.length = 0;
     await app.inject({
@@ -647,7 +649,7 @@ describe('posting leaves follow-ups out', () => {
     await app.close();
   });
 
-  it('refuses a post that names a follow-up, and has nothing to post when only follow-ups are accepted', async () => {
+  it('refuses a follow-up named as a summary draft, and has no comments or summary when only follow-ups are accepted', async () => {
     const { app, github, session, followUp, preview } = await withAcceptedFollowUp(false);
 
     expect(await preview()).toMatchObject({ comments: [], body: '', summaryDraftIds: [] });
@@ -658,6 +660,182 @@ describe('posting leaves follow-ups out', () => {
     });
     expect(res.statusCode).toBe(409);
     expect(github.posted).toEqual([]);
+    await app.close();
+  });
+
+  // Posts `p` as it is, its follow-ups named; `over` changes the request.
+  const postPreview = (app: App, id: number, p: ReviewPreview, over: object = {}) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/posted-reviews`,
+      payload: {
+        event: 'COMMENT',
+        body: p.body,
+        comments: p.comments,
+        summaryDraftIds: p.summaryDraftIds,
+        followUpDraftIds: p.followUps.map((f) => f.draftId),
+        ...over,
+      },
+    });
+
+  it('previews an accepted follow-up under its thread and posts it as a reply in the same review as the new comments', async () => {
+    const { app, github, session, followUp, preview } = await withAcceptedFollowUp(true);
+
+    const p = await preview();
+    expect(p.followUps).toEqual([
+      {
+        draftId: followUp.id,
+        threadNodeId: 'PRRT_1',
+        body: 'Still stands (T1).',
+        thread: expect.objectContaining({
+          missing: false,
+          path: 'feature.ts',
+          answering: '102',
+          comments: [
+            expect.objectContaining({ id: '101', body: 'Rename `x`.' }),
+            expect.objectContaining({ id: '102', body: 'No, `x` is fine.' }),
+          ],
+        }) as unknown,
+      },
+    ]);
+
+    const res = await postPreview(app, session.id, p);
+
+    expect(res.statusCode).toBe(200);
+    expect(github.posted).toHaveLength(1);
+    const [sent] = github.posted;
+    expect(sent?.review.threads.map((t) => t.body)).toEqual(['Mine']);
+    expect(sent?.review.replies).toEqual([{ threadNodeId: 'PRRT_1', body: 'Still stands (T1).' }]);
+    const after = await drafts(app, session.id);
+    expect(after.find((d) => d.id === followUp.id)).toMatchObject({
+      state: 'posted',
+      githubCommentId: sent?.ids.replies[0]?.id,
+      followUp: { threadNodeId: 'PRRT_1', commentId: '102' },
+    });
+    expect(after.find((d) => d.body === 'Mine')).toMatchObject({
+      state: 'posted',
+      githubCommentId: sent?.ids.comments[0]?.id,
+    });
+    expect(sent?.ids.replies[0]?.id).not.toBe(sent?.ids.comments[0]?.id);
+    await app.close();
+  });
+
+  it('posts a review of follow-ups only, with the summary as typed; consolidation needs no agent', async () => {
+    const { app, github, session, followUp, otherPrompts } = await withAcceptedFollowUp(false);
+    otherPrompts.length = 0;
+
+    const consolidated = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/consolidated-preview`,
+      payload: {},
+    });
+    expect(consolidated.statusCode).toBe(200);
+    const p = consolidated.json<ReviewPreview>();
+    expect(p).toMatchObject({ comments: [], body: '', summaryDraftIds: [] });
+    expect(p.followUps.map((f) => f.draftId)).toEqual([followUp.id]);
+    expect(otherPrompts).toEqual([]);
+
+    const res = await postPreview(app, session.id, p);
+
+    expect(res.statusCode).toBe(200);
+    expect(github.posted.map((x) => [x.review.body, x.review.threads, x.review.replies])).toEqual([
+      ['', [], [{ threadNodeId: 'PRRT_1', body: 'Still stands (T1).' }]],
+    ]);
+    expect((await followUpsOf(app, session.id))[0]?.state).toBe('posted');
+    await app.close();
+  });
+
+  it('changes nothing when GitHub refuses the review: the follow-up stays accepted', async () => {
+    const { app, github, session, followUp, preview } = await withAcceptedFollowUp(true);
+    github.postResult = () => {
+      throw new Error('Body can not be blank');
+    };
+
+    const res = await postPreview(app, session.id, await preview(), { body: '' });
+
+    expect(res.statusCode).toBe(502);
+    expect(res.json<{ error: string }>().error).toContain('Body can not be blank');
+    const after = await drafts(app, session.id);
+    expect(after.map((d) => [d.state, d.githubCommentId])).toEqual([
+      ['accepted', null],
+      ['accepted', null],
+    ]);
+    expect(after.some((d) => d.id === followUp.id)).toBe(true);
+    const reviews = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/posted-reviews`,
+    });
+    expect(reviews.json()).toEqual([]);
+    await app.close();
+  });
+
+  it('refuses follow-up ids that are not accepted follow-ups of the session, or named twice', async () => {
+    const { app, github, session, followUp, preview } = await withAcceptedFollowUp(true);
+    const p = await preview();
+    const mine = p.comments[0]?.draftIds[0];
+
+    const refused = [
+      { followUpDraftIds: [mine] }, // not a follow-up
+      { followUpDraftIds: [followUp.id, followUp.id] },
+      { followUpDraftIds: [followUp.id + 1000] },
+    ];
+    for (const over of refused)
+      expect((await postPreview(app, session.id, p, over)).statusCode).toBe(409);
+    await patch(app, session.id, followUp.id, { state: 'suggested' });
+    expect((await postPreview(app, session.id, p)).statusCode).toBe(409);
+
+    expect(github.posted).toEqual([]);
+    await app.close();
+  });
+
+  it('refuses to post when two accepted follow-ups answer one thread, named or not', async () => {
+    const { app, github, session, followUp, preview } = await withAcceptedFollowUp(false);
+    github.threads.set(7, [
+      pushedBack({
+        comments: [
+          comment('101', 'me', 'Rename `x`.'),
+          comment('102', 'octocat', 'No, `x` is fine.', 1),
+          comment('105', 'octocat', 'Really, it is fine.', 2),
+        ],
+      }),
+    ]);
+    await runReview(app, session.id);
+    const second = (await followUpsOf(app, session.id)).find((d) => d.id !== followUp.id);
+    if (!second) throw new Error('expected a second follow-up');
+    await patch(app, session.id, second.id, { state: 'accepted' });
+
+    const p = await preview();
+    expect(p.followUps.map((f) => f.draftId)).toEqual([followUp.id, second.id]);
+    const both = await postPreview(app, session.id, p);
+    const one = await postPreview(app, session.id, p, { followUpDraftIds: [second.id] });
+
+    expect([both.statusCode, one.statusCode]).toEqual([409, 409]);
+    expect(one.json<{ error: string }>().error).toBe(
+      'Two follow-ups reply to one thread; discard one',
+    );
+    expect(github.posted).toEqual([]);
+    await app.close();
+  });
+
+  it('answers no reply twice after posting, whether or not GitHub shows the posted reply yet', async () => {
+    const { app, github, session, preview, followUpPrompts } = await withAcceptedFollowUp(false);
+    expect((await postPreview(app, session.id, await preview())).statusCode).toBe(200);
+    const replyId = github.posted[0]?.ids.replies[0]?.id ?? '';
+
+    await runReview(app, session.id); // the threads as before
+    github.threads.set(7, [
+      pushedBack({
+        comments: [
+          comment('101', 'me', 'Rename `x`.'),
+          comment('102', 'octocat', 'No, `x` is fine.', 1),
+          comment(replyId, 'me', 'Still stands (T1).', 2),
+        ],
+      }),
+    ]);
+    await runReview(app, session.id);
+
+    expect(followUpPrompts).toHaveLength(1);
+    expect((await followUpsOf(app, session.id)).map((d) => d.state)).toEqual(['posted']);
     await app.close();
   });
 });

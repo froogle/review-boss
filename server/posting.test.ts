@@ -190,6 +190,7 @@ describe('consolidated preview', () => {
       ],
       body: 'One naming issue.',
       summaryDraftIds: [],
+      followUps: [],
       ownPr: false,
     });
     const { prompt, model } = spawned();
@@ -295,7 +296,13 @@ describe('consolidated preview', () => {
 
     const res = await consolidate();
 
-    expect(res.json()).toEqual({ comments: [], body: '', summaryDraftIds: [], ownPr: false });
+    expect(res.json()).toEqual({
+      comments: [],
+      body: '',
+      summaryDraftIds: [],
+      followUps: [],
+      ownPr: false,
+    });
     expect(spawn.calls).toHaveLength(0);
   });
 });
@@ -418,11 +425,13 @@ describe('posting a review', () => {
             { path: 'src/long.txt', startLine: 2, line: 2, body: 'Why uppercase?' },
             { path: 'src/long.txt', startLine: 17, line: 18, body: 'Two lines' },
           ],
+          replies: [],
         },
         ids: {
           id: '9001',
           url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9001',
           comments: [{ id: '2000' }, { id: '2001' }],
+          replies: [],
         },
       },
     ]);
@@ -562,6 +571,7 @@ describe('posting a review', () => {
       id: huge,
       url: 'https://github.com/x',
       comments: [],
+      replies: [],
     });
 
     expect(
@@ -776,7 +786,12 @@ describe('posted drafts', () => {
     const { addDraft, preview, postPreview, drafts } = await openSession();
     await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' });
     const huge = '9007199254740993'; // 2^53 + 1
-    github.postResult = () => ({ id: '1', url: 'https://github.com/x', comments: [{ id: huge }] });
+    github.postResult = () => ({
+      id: '1',
+      url: 'https://github.com/x',
+      comments: [{ id: huge }],
+      replies: [],
+    });
 
     await postPreview(await preview());
 

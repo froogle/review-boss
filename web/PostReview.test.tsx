@@ -16,6 +16,7 @@ const preview = {
   ],
   body: '**Comments outside the diff**',
   summaryDraftIds: [3],
+  followUps: [],
   ownPr: false,
 };
 
@@ -23,9 +24,44 @@ const plain = {
   comments: [{ path: 'src/app.ts', line: 2, endLine: 2, body: 'why uppercse', draftIds: [1] }],
   body: '',
   summaryDraftIds: [],
+  followUps: [],
   ownPr: false,
   agentsRunning: false,
 };
+
+// An accepted follow-up (#24): a reply in your thread on src/app.ts:2, answering octocat's reply.
+const followUp = (draftId: number, over: object = {}) => ({
+  draftId,
+  body: 'It still **stands**.',
+  thread: {
+    missing: false,
+    url: 'https://github.com/acme/widgets/pull/7#discussion_r101',
+    path: 'src/app.ts',
+    line: 2,
+    startLine: null,
+    fileLevel: false,
+    resolved: false,
+    outdated: false,
+    comments: [
+      {
+        id: '101',
+        author: 'me',
+        body: 'Rename `x`.',
+        createdAt: '2026-11-27T10:00:00Z',
+        url: 'https://github.com/acme/widgets/pull/7#discussion_r101',
+      },
+      {
+        id: '102',
+        author: 'octocat',
+        body: 'No, `x` is fine.',
+        createdAt: '2026-11-27T10:01:00Z',
+        url: 'https://github.com/acme/widgets/pull/7#discussion_r102',
+      },
+    ],
+    answering: '102',
+  },
+  ...over,
+});
 
 const posted = {
   id: 1,
@@ -136,7 +172,99 @@ describe('PostReview', () => {
         { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this', draftIds: [2] },
       ],
       summaryDraftIds: [3],
+      followUpDraftIds: [],
     });
+  });
+
+  it('shows each follow-up under its thread, apart from the inline comments, and posts it by its draft id', async () => {
+    const fetchMock = stubApi({
+      consolidate: async () => Response.json({ ...preview, followUps: [followUp(7)] }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    const section = await screen.findByRole('region', { name: 'Follow-ups' });
+    const reply = within(section).getByRole('article', { name: 'Follow-up on src/app.ts:2' });
+    const thread = within(reply).getByRole('list', { name: 'Thread' });
+    const [root, answered] = within(thread).getAllByRole('listitem');
+    expect(root?.textContent).toContain('me');
+    expect(root?.textContent).toContain('Rename x.');
+    expect(root?.textContent).not.toContain('replying to this');
+    expect(answered?.textContent).toContain('octocat');
+    expect(answered?.textContent).toContain('replying to this');
+    expect(
+      within(reply).getByRole('link', { name: 'View thread on GitHub' }).getAttribute('href'),
+    ).toBe('https://github.com/acme/widgets/pull/7#discussion_r101');
+    expect(within(reply).getByText('stands').tagName).toBe('STRONG'); // your reply, as Markdown
+    // Not among the inline comments, which are grouped by file.
+    expect(
+      within(screen.getByRole('region', { name: 'src/app.ts' })).queryByText(/still/),
+    ).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+
+    await within(dialog()).findByText(/Review posted/);
+    expect(sentJson(postCalls(fetchMock)[0])).toMatchObject({ followUpDraftIds: [7] });
+  });
+
+  it('posts a review of follow-ups only', async () => {
+    const fetchMock = stubApi({
+      consolidate: async () =>
+        Response.json({
+          comments: [],
+          body: '',
+          summaryDraftIds: [],
+          followUps: [followUp(7)],
+          ownPr: false,
+        }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByRole('region', { name: 'Follow-ups' });
+
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+
+    await within(dialog()).findByText(/Review posted/);
+    expect(sentJson(postCalls(fetchMock)[0])).toMatchObject({
+      comments: [],
+      summaryDraftIds: [],
+      followUpDraftIds: [7],
+    });
+  });
+
+  it("won't post two follow-ups that reply to one thread, and says to discard one", async () => {
+    stubApi({
+      consolidate: async () =>
+        Response.json({ ...preview, followUps: [followUp(7), followUp(8, { body: 'Newer' })] }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    const section = await screen.findByRole('region', { name: 'Follow-ups' });
+    expect(within(section).getAllByRole('article')).toHaveLength(2);
+    expect(within(dialog()).getByRole('alert').textContent).toBe(
+      'Two follow-ups reply to one thread: discard one before posting.',
+    );
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Post review' }).disabled).toBe(
+      true,
+    );
+  });
+
+  it("says when a follow-up's thread is no longer on the PR", async () => {
+    stubApi({
+      consolidate: async () =>
+        Response.json({ ...preview, followUps: [followUp(7, { thread: { missing: true } })] }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    const section = await screen.findByRole('region', { name: 'Follow-ups' });
+    expect(within(section).getByText('The thread is no longer on the PR.')).toBeTruthy();
+    expect(within(section).getByRole('article', { name: 'Follow-up' })).toBeTruthy();
   });
 
   it('asks for your own comments to be polished too when "Polish mine too" is ticked', async () => {

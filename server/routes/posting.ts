@@ -36,7 +36,7 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       const session = await getSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such session' });
       // Drafts a rebase flagged (stale) point at lines of an older head, so they aren't posted;
-      // follow-ups are replies in threads, not posted with the review yet (#23).
+      // follow-ups are replies in their threads, listed apart in the preview (#24).
       const drafts = listDrafts(db, session.id).filter((d) => !d.stale && d.followUp === null);
       const preview = await buildPreviewFromDrafts(
         drafts,
@@ -105,6 +105,7 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       body: string;
       comments: PreviewComment[];
       summaryDraftIds: number[];
+      followUpDraftIds?: number[];
       another?: boolean;
     };
   }>(
@@ -122,6 +123,8 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
             another: { type: 'boolean' }, // required once a review was posted for the session
             // The drafts the preview put in the summary; each comment names its own (#20).
             summaryDraftIds: { type: 'array', items: { type: 'integer' } },
+            // Accepted follow-ups to post as replies in their threads (#24), bodies from the drafts.
+            followUpDraftIds: { type: 'array', items: { type: 'integer' } },
             comments: {
               type: 'array',
               items: {

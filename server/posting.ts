@@ -1,5 +1,5 @@
 import type { Db } from './db';
-import { type Draft, listDrafts, markPosted } from './drafts';
+import { describeThread, type Draft, type FollowUpThread, listDrafts, markPosted } from './drafts';
 import type { Exec } from './exec';
 import { findRepo, type GitHub } from './github';
 import type { Session } from './session';
@@ -20,15 +20,24 @@ export interface PreviewComment {
   draftIds: number[];
 }
 
+// An accepted follow-up (#23): a reply in its GitHub thread, posted exactly as accepted (#24).
+export interface PreviewFollowUp {
+  draftId: number;
+  threadNodeId: string; // the thread it replies in
+  body: string;
+  thread: FollowUpThread;
+}
+
 export interface ReviewPreview {
   comments: PreviewComment[];
   body: string;
   summaryDraftIds: number[]; // the drafts under "Comments outside the diff" in `body`
+  followUps: PreviewFollowUp[]; // never consolidated, never in `body`
   ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve
 }
 
 // The drafts a post names aren't all still accepted (discarded, deleted or already posted since
-// the preview was built): nothing is posted.
+// the preview was built), or two accepted follow-ups answer one thread: nothing is posted.
 export class DraftsChanged extends Error {}
 
 export interface PostedReview {
@@ -44,6 +53,7 @@ export interface PreviewContext {
   slug: string; // owner/name
   headSha: string;
   ownPr: boolean;
+  followUps: PreviewFollowUp[];
   // Head-side contents of a file, or null when it can't be read.
   readFile: (path: string) => Promise<string | null>;
 }
@@ -131,6 +141,7 @@ export async function renderPreview(
     comments,
     body: [summary, offDiffSection].filter(Boolean).join('\n\n'),
     summaryDraftIds: items.filter((d) => !d.onDiff).flatMap((d) => d.draftIds),
+    followUps: ctx.followUps,
     ownPr: ctx.ownPr,
   };
 }
@@ -142,6 +153,20 @@ export interface PostingDeps {
   now: () => Date;
 }
 
+// The session's accepted follow-ups, each with its thread as last fetched (#24).
+function previewFollowUps(db: Db, sessionId: number): PreviewFollowUp[] {
+  const found: PreviewFollowUp[] = [];
+  for (const d of listDrafts(db, sessionId))
+    if (d.state === 'accepted' && d.followUp !== null)
+      found.push({
+        draftId: d.id,
+        threadNodeId: d.followUp.threadNodeId,
+        body: d.body,
+        thread: describeThread(db, d) ?? { missing: true },
+      });
+  return found;
+}
+
 // Git runs in the main repo, which holds the fetched objects (same as diffs).
 export async function previewContext(deps: PostingDeps, session: Session): Promise<PreviewContext> {
   const repo = findRepo(deps.db, session.repo);
@@ -150,6 +175,7 @@ export async function previewContext(deps: PostingDeps, session: Session): Promi
     slug: await deps.github.slug(repo),
     headSha: session.headSha,
     ownPr: await isOwnPr(deps, session),
+    followUps: previewFollowUps(deps.db, session.id),
     readFile: (path) =>
       deps.exec('git', ['show', `${session.headSha}:${path}`], { cwd: session.repo }).then(
         (r) => r.stdout,
@@ -174,20 +200,41 @@ export async function isOwnPr(deps: PostingDeps, session: Session): Promise<bool
   }
 }
 
-// Every draft a post names must be one the preview could include: accepted, not stale, not a
-// follow-up (#23), and named once.
-function checkDraftsUnchanged(db: Db, session: Session, ids: number[]): void {
+// Every draft a post names must be one the preview could include, named once: a comment or summary
+// draft is accepted, not stale and not a follow-up; a follow-up is accepted (#24), and no other
+// accepted follow-up answers its thread (two replies to one thread: the user discards one). Returns
+// the named follow-ups, in order.
+function checkDraftsUnchanged(
+  db: Db,
+  session: Session,
+  ids: number[],
+  followUpIds: number[],
+): (Draft & { followUp: NonNullable<Draft['followUp']> })[] {
+  const accepted = listDrafts(db, session.id).filter((d) => d.state === 'accepted');
   const postable = new Set(
-    listDrafts(db, session.id)
-      .filter((d) => d.state === 'accepted' && !d.stale && d.followUp === null)
-      .map((d) => d.id),
+    accepted.filter((d) => !d.stale && d.followUp === null).map((d) => d.id),
   );
-  if (new Set(ids).size !== ids.length || ids.some((id) => !postable.has(id)))
+  const followUps = new Map(
+    accepted.flatMap((d) => (d.followUp === null ? [] : [[d.id, { ...d, followUp: d.followUp }]])),
+  );
+  const all = [...ids, ...followUpIds];
+  if (
+    new Set(all).size !== all.length ||
+    ids.some((id) => !postable.has(id)) ||
+    followUpIds.some((id) => !followUps.has(id))
+  )
     throw new DraftsChanged('The drafts changed since the preview; open it again');
+  const threads = [...followUps.values()].map((d) => d.followUp.threadNodeId);
+  const named = followUpIds.flatMap((id) => followUps.get(id) ?? []);
+  if (named.some((d) => threads.filter((t) => t === d.followUp.threadNodeId).length > 1))
+    throw new DraftsChanged('Two follow-ups reply to one thread; discard one');
+  return named;
 }
 
-// Posts one review as the user's `gh` identity, at the session's head SHA. Its drafts become
-// `posted` in the same transaction that records the review; a failed post changes nothing (#20).
+// Posts one review as the user's `gh` identity, at the session's head SHA: the comments as new
+// threads and each named follow-up as a reply in its thread, with the draft's own body (#24). Its
+// drafts become `posted` in the same transaction that records the review; a failed post changes
+// nothing (#20).
 export async function postReview(
   deps: PostingDeps,
   session: Session,
@@ -196,12 +243,15 @@ export async function postReview(
     body: string;
     comments: PreviewComment[];
     summaryDraftIds: number[];
+    followUpDraftIds?: number[] | undefined;
   },
 ): Promise<PostedReview> {
-  checkDraftsUnchanged(deps.db, session, [
-    ...review.comments.flatMap((c) => c.draftIds),
-    ...review.summaryDraftIds,
-  ]);
+  const followUps = checkDraftsUnchanged(
+    deps.db,
+    session,
+    [...review.comments.flatMap((c) => c.draftIds), ...review.summaryDraftIds],
+    review.followUpDraftIds ?? [],
+  );
   const payload = {
     commitSha: session.headSha,
     event: review.event,
@@ -212,6 +262,7 @@ export async function postReview(
       line: c.endLine,
       body: c.body,
     })),
+    replies: followUps.map((d) => ({ threadNodeId: d.followUp.threadNodeId, body: d.body })),
   };
   const repo = findRepo(deps.db, session.repo);
   if (!repo) throw new Error(`${session.repo} is not a known repo`);
@@ -223,6 +274,7 @@ export async function postReview(
         c.draftIds.map((id) => ({ id, githubCommentId: res.comments[i]?.id ?? null })),
       ),
       ...review.summaryDraftIds.map((id) => ({ id, githubCommentId: null })),
+      ...followUps.map((d, i) => ({ id: d.id, githubCommentId: res.replies[i]?.id ?? null })),
     ]);
     return deps.db
       .prepare(

@@ -4,10 +4,9 @@ import { errorMessage } from '../shared/errors';
 import type { Draft, LineRange } from './api';
 import { DraftControls } from './DraftControls';
 import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
-import { Markdown } from './Markdown';
 import { Chevron, Location, OpenInCodeView, ReviewCardHead, splitTitle } from './ReviewCard';
 import { useReviewFocus } from './reviewFocus';
-import { firstLine } from './ReviewThreadView';
+import { firstLine, FollowUpThreadComments } from './ReviewThreadView';
 import { useSessionWords } from './sessionWords';
 
 export function CommentForm({
@@ -95,7 +94,7 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         {yours.map(card)}
       </ul>
       {drafts.followUps.length > 0 && (
-        // Replies to pushback on your GitHub threads (#23): not on a diff line, not posted yet.
+        // Replies to pushback on your GitHub threads (#23): not on a diff line; posted as replies (#24).
         <section aria-label={`Follow-ups (${drafts.followUps.length})`} className="stack">
           <h3>Follow-ups ({drafts.followUps.length})</h3>
           <ul aria-label="Follow-ups" className="rows review-cards">
@@ -166,19 +165,7 @@ function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi })
           </a>
         )}
       </div>
-      {!t || t.missing ? (
-        <p className="muted">The thread is no longer on the PR.</p>
-      ) : (
-        <ul aria-label="Thread" className="follow-up-thread">
-          {t.comments.map((c) => (
-            <li key={c.id} className="review-thread-comment">
-              <strong>{c.author}</strong>
-              {c.id === t.answering && <span className="muted"> replying to this</span>}
-              <Markdown>{c.body}</Markdown>
-            </li>
-          ))}
-        </ul>
-      )}
+      <FollowUpThreadComments thread={t} />
       <DraftControls draft={d} drafts={drafts} />
     </li>
   );

@@ -1,6 +1,6 @@
 import type { JSX } from 'react';
 
-import type { ReviewThread } from './api';
+import type { FollowUpThread, ReviewThread } from './api';
 import { Markdown } from './Markdown';
 
 // One existing GitHub review thread, read-only (spec §8). Collapsed it is a one-line bar (#40);
@@ -69,6 +69,23 @@ export function ReviewThreadView({
         </div>
       )}
     </article>
+  );
+}
+
+// A follow-up's thread (#23) as last fetched: each comment (Markdown, untrusted), the reply the
+// follow-up answers marked. Shown on the follow-up's card and in the posting modal (#24).
+export function FollowUpThreadComments({ thread }: { thread: FollowUpThread | null }): JSX.Element {
+  if (!thread || thread.missing) return <p className="muted">The thread is no longer on the PR.</p>;
+  return (
+    <ul aria-label="Thread" className="follow-up-thread">
+      {thread.comments.map((c) => (
+        <li key={c.id} className="review-thread-comment">
+          <strong>{c.author}</strong>
+          {c.id === thread.answering && <span className="muted"> replying to this</span>}
+          <Markdown>{c.body}</Markdown>
+        </li>
+      ))}
+    </ul>
   );
 }
 

@@ -18,7 +18,6 @@ Status: design agreed (2026-11-28). Not yet built.
 
 - Multi-user, remote hosting, or authentication. Single user. The server binds `0.0.0.0` by default so the same user can reach it from another machine on a trusted network (e.g. Tailscale); there is no auth, and startup says so. `--host 127.0.0.1` keeps it local.
 - GitLab / Bitbucket. GitHub only.
-- Replying to existing GitHub review threads from within the app.
 - Agents executing PR code (tests/builds) by default.
 
 ---
@@ -302,8 +301,8 @@ Enabled when all agents have finished (or errored) and you choose to post.
    - Convert concrete fixes into GitHub ` ```suggestion ` blocks.
    - Write a review summary (including off-diff comments, §9).
    - **Your hand-written comments are only typo-fixed**, unless you tick "Polish mine too".
-2. **Preview screen** — edit any comment or the summary; choose **Comment / Request changes / Approve**.
-3. **Confirm → post** as **one** GitHub review with inline comments via `gh api graphql`, as your `gh` user: a pending review, one thread per inline comment, then the submit; a failure part-way deletes the pending review ([ADR 0003](adr/0003-graphql-posting.md)).
+2. **Preview screen** — edit any comment or the summary; choose **Comment / Request changes / Approve**. Accepted follow-ups are listed apart, each under the thread it replies in; consolidation never changes them and the summary doesn't mention them.
+3. **Confirm → post** as **one** GitHub review with inline comments via `gh api graphql`, as your `gh` user: a pending review, one thread per inline comment, one reply per accepted follow-up in its existing thread, then the submit; a failure part-way deletes the pending review ([ADR 0003](adr/0003-graphql-posting.md)). Two accepted follow-ups on one thread aren't posted: discard one first. Threads are never resolved.
 
 Nothing is posted without the preview confirmation.
 

@@ -2,10 +2,16 @@
 // reaches the bundle.
 export type { TranscriptEntry } from '../server/agents/runner';
 export type { ChangedFile, FileDiff, HeadFile } from '../server/diff';
-export type { DraftView as Draft } from '../server/drafts';
+export type { DraftView as Draft, FollowUpThread } from '../server/drafts';
 export type { PrSummary } from '../server/github';
 export type { LocalBases } from '../server/localSessions';
-export type { PostedReview, PreviewComment, ReviewEvent, ReviewPreview } from '../server/posting';
+export type {
+  PostedReview,
+  PreviewComment,
+  PreviewFollowUp,
+  ReviewEvent,
+  ReviewPreview,
+} from '../server/posting';
 export type { Repo } from '../server/repos';
 export type {
   Diagram,

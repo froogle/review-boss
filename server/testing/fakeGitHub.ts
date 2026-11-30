@@ -22,7 +22,7 @@ export interface FakeGitHub extends GitHub {
   posted: { number: number; review: ReviewPayload; ids: PostedReviewIds }[];
   viewerLogin: string; // who gh acts as (default 'me'; fakePr's author is 'octocat')
   calls: { op: keyof GitHub; args: unknown[] }[];
-  // Answers postReview (default: a new review id + URL, and a new id for each thread's comment),
+  // Answers postReview (default: a new review id + URL, and a new id for each thread's comment and each reply),
   // or throws to make it fail.
   postResult: (number: number, review: ReviewPayload) => PostedReviewIds;
   // Makes the next calls of `op` fail with this error (until the key is deleted).
@@ -95,6 +95,7 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
       id: String(1000 + gh.posted.length),
       url: `https://github.com/${owner}/${name}/pull/${n}#pullrequestreview-${1000 + gh.posted.length}`,
       comments: review.threads.map(() => ({ id: String(nextCommentId++) })),
+      replies: review.replies.map(() => ({ id: String(nextCommentId++) })),
     }),
     async slug(repo: RepoRow) {
       record('slug', [repo.path]);
