@@ -229,6 +229,27 @@ describe('pushback and the follow-up agent', () => {
     await app.close();
   });
 
+  it('marks every comment of yours in the thread, not only the first', async () => {
+    const { app, session, followUpPrompts } = await openSession({
+      threads: [
+        fakeThread('PRRT_1', [
+          comment('101', 'me', 'Rename'),
+          comment('102', 'octocat', 'No', 1),
+          comment('103', 'Me', 'It is unclear', 2),
+          comment('104', 'octocat', 'Still no', 3),
+        ]),
+      ],
+    });
+
+    await runReview(app, session.id);
+
+    expect(followUpPrompts[0]).toContain(
+      '  - me (you): Rename\n  - octocat: No\n  - Me (you): It is unclear\n' +
+        '  - octocat (the reply to answer): Still no\n',
+    );
+    await app.close();
+  });
+
   it.each<[string, GhReviewThread[], string?]>([
     [
       'your own reply is last',

@@ -128,12 +128,14 @@ function excerpt({ thread: t }: Pushback, content: string | null): string {
 // Each thread in whole: its comments (the viewer's marked as yours, the reply to answer marked),
 // then the code around it at the head.
 function renderThread(id: string, p: Pushback, content: string | null): string {
-  const who = (c: ReviewComment, i: number) => {
+  // The thread's first comment is yours (pushback), so so is every comment by its author.
+  const you = p.thread.comments[0]?.author.toLowerCase();
+  const who = (c: ReviewComment) => {
     if (c.id === p.reply.id) return `${c.author} (the reply to answer)`;
-    return i === 0 ? `${c.author} (you)` : c.author;
+    return c.author.toLowerCase() === you ? `${c.author} (you)` : c.author;
   };
   const comments = p.thread.comments.map(
-    (c, i) => `  - ${who(c, i)}: ${c.body.trim().replaceAll(/\n(?=.)/g, '\n    ')}`,
+    (c) => `  - ${who(c)}: ${c.body.trim().replaceAll(/\n(?=.)/g, '\n    ')}`,
   );
   const outdated = p.thread.outdated ? ', outdated' : '';
   return [

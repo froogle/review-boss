@@ -9,10 +9,6 @@ export interface Pushback {
   reply: ReviewComment; // the thread's newest comment: what a follow-up answers
 }
 
-// The threads with pushback. A thread has it when the viewer wrote its first comment (logins ignore
-// case), it is unresolved, its newest comment is by someone else, and no follow-up in the PR history
-// (`followUps`: any state, any session of the PR) answers that comment. Threads stored before #23
-// have no node id to reply to, so never have pushback.
 // A reply a follow-up answers, as a key: its thread's node id and its comment id.
 export const replyKey = (threadNodeId: string, commentId: string): string =>
   `${threadNodeId} ${commentId}`;
@@ -25,6 +21,10 @@ export function answeredReplies(drafts: Draft[]): Set<string> {
   return answered;
 }
 
+// The threads with pushback. A thread has it when the viewer wrote its first comment (logins ignore
+// case), it is unresolved, its newest comment is by someone else, and no follow-up in the PR history
+// (`followUps`: any state, any session of the PR) answers that comment. Threads stored before #23
+// have no node id to reply to, so never have pushback.
 export function findPushback(
   threads: ReviewThread[],
   viewer: string,

@@ -153,7 +153,7 @@ function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi })
     <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
       <ReviewCardHead
         badge={<span className="badge origin-follow-up">Follow-up</span>}
-        title={null}
+        title={splitTitle(d.body).title}
         state={d.state}
       />
       <div className="review-card-meta">

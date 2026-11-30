@@ -712,6 +712,15 @@ describe('follow-ups (#23)', () => {
     expect(within(card ?? document.body).getByText('resolved').className).toContain('badge');
   });
 
+  it('shows a follow-up that opens with a bold line in full', async () => {
+    stubApi([followUp({ body: '**You are right, conceded.**\n\nI will drop this.' })]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const card = within(await group()).getAllByRole('listitem')[0];
+    expect(card?.textContent).toContain('You are right, conceded.');
+    expect(card?.textContent).toContain('I will drop this.');
+  });
+
   it('says so when the thread is no longer on the PR', async () => {
     stubApi([followUp({ thread: { missing: true } })]);
     render(<SessionView session={session} onClosed={() => {}} />);
