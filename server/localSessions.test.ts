@@ -361,7 +361,7 @@ describe('local sessions', () => {
     const post = await app.inject({
       method: 'POST',
       url: `/api/sessions/${id}/posted-reviews`,
-      payload: { event: 'COMMENT', body: '', comments: [] },
+      payload: { event: 'COMMENT', body: '', comments: [], summaryDraftIds: [] },
     });
     expect(post.statusCode).toBe(400);
     expect(github.calls).toEqual([]);

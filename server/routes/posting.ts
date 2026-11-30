@@ -111,24 +111,24 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
         ...idParam,
         body: {
           type: 'object',
-          required: ['event', 'body', 'comments'],
+          required: ['event', 'body', 'comments', 'summaryDraftIds'],
           properties: {
             event: { enum: REVIEW_EVENTS },
             body: { type: 'string' },
             another: { type: 'boolean' }, // required once a review was posted for the session
             // The drafts the preview put in the summary; each comment names its own (#20).
-            summaryDraftIds: { type: 'array', items: { type: 'integer' }, default: [] },
+            summaryDraftIds: { type: 'array', items: { type: 'integer' } },
             comments: {
               type: 'array',
               items: {
                 type: 'object',
-                required: ['path', 'line', 'endLine', 'body'],
+                required: ['path', 'line', 'endLine', 'body', 'draftIds'],
                 properties: {
                   path: { type: 'string', minLength: 1 },
                   line: { type: 'integer', minimum: 1 },
                   endLine: { type: 'integer', minimum: 1 },
                   body: { type: 'string', minLength: 1 },
-                  draftIds: { type: 'array', items: { type: 'integer' }, default: [] },
+                  draftIds: { type: 'array', items: { type: 'integer' }, minItems: 1 },
                 },
               },
             },

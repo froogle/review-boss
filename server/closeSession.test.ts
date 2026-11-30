@@ -160,6 +160,17 @@ describe('GET /api/sessions/:id/close-check', () => {
     await app.close();
   });
 
+  it('counts a draft accepted after a post, but not the posted ones', async () => {
+    const { app } = await setup();
+    const session = await createSessionAndWait(app, fixture.path, 7);
+    await addDraft(app, session.id, 1);
+    await postPreview(app, session.id); // that draft is posted now
+    await addDraft(app, session.id, 1);
+
+    expect(await check(app, session.id)).toEqual({ unsentDrafts: 1, runningAgents: [] });
+    await app.close();
+  });
+
   it('still counts drafts accepted after a post, stale ones included', async () => {
     const { app } = await setup();
     const session = await createSessionAndWait(app, fixture.path, 7);

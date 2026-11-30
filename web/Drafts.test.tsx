@@ -109,6 +109,34 @@ function stubApi(initial: Draft[] = []) {
     }
     const method = init?.method ?? 'GET';
     if (url === '/api/sessions/1/drafts' && method === 'GET') return Response.json(drafts);
+    // Posting: the preview is the accepted drafts as they are; a post makes the drafts it names
+    // posted, as the server does (#20).
+    if (url === '/api/sessions/1/consolidated-preview' && method === 'POST') {
+      const comments = drafts
+        .filter((d) => d.state === 'accepted')
+        .map((d) => ({
+          path: d.file,
+          line: d.line,
+          endLine: d.endLine,
+          body: d.body,
+          draftIds: [d.id],
+        }));
+      return Response.json({ comments, body: '', summaryDraftIds: [], ownPr: false });
+    }
+    if (url === '/api/sessions/1/posted-reviews' && method === 'GET') return Response.json([]);
+    if (url === '/api/sessions/1/posted-reviews' && method === 'POST') {
+      const sent = parseApiJson<{ comments: { draftIds: number[] }[] }>(sentBody(init));
+      const ids = new Set(sent.comments.flatMap((c) => c.draftIds));
+      drafts = drafts.map((d) => (ids.has(d.id) ? { ...d, state: 'posted' } : d));
+      return Response.json({
+        id: 1,
+        sessionId: 1,
+        githubReviewId: '9',
+        event: 'COMMENT',
+        url: 'https://github.com/x',
+        postedAt: '',
+      });
+    }
     if (url === '/api/sessions/1/drafts' && method === 'POST') {
       const b = parseApiJson<Pick<Draft, 'file' | 'line' | 'endLine' | 'body'>>(sentBody(init));
       const d = draft({ id: nextId++, ...b, onDiff: b.endLine <= 6 });
@@ -214,6 +242,10 @@ describe('draft comments', () => {
     render(<SessionView session={session} onClosed={() => {}} />);
 
     const posted = await screen.findByRole<HTMLDetailsElement>('group', { name: 'Posted (2)' });
+    // drafts already out don't count towards what this post will send
+    expect(screen.getByText(/drafts will be posted/).textContent).toBe(
+      '1 of 1 drafts will be posted',
+    );
     const cards = within(posted).getAllByRole('listitem');
     expect(cards.map((c) => c.textContent)).toEqual([
       expect.stringContaining('went out'),
@@ -231,6 +263,21 @@ describe('draft comments', () => {
         .getAllByRole('listitem')
         .map((c) => c.textContent),
     ).toEqual([expect.stringContaining('still to post')]);
+  });
+
+  it('moves drafts to Posted as soon as their review posts (#20)', async () => {
+    stubApi([
+      draft({ id: 1, body: 'first' }),
+      draft({ id: 2, line: 2, endLine: 2, body: 'second' }),
+    ]);
+    const user = userEvent.setup();
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    await user.click(await screen.findByRole('button', { name: 'Post review…' }));
+    await user.click(await screen.findByRole('button', { name: 'Post review' }));
+
+    expect(await screen.findByRole('group', { name: 'Posted (2)' })).toBeTruthy();
+    expect(within(queue()).queryAllByRole('listitem')).toEqual([]);
   });
 
   it('shows the open file’s drafts as editor decorations', async () => {

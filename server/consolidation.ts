@@ -116,7 +116,9 @@ export function applyConsolidation(drafts: Draft[], result: ConsolidationResult)
   const used = new Set<number>();
   const items: PreviewItem[] = [];
   for (const c of result.comments) {
-    const named = c.draftIds.filter((id) => !used.has(id)).flatMap((id) => byId.get(id) ?? []);
+    const named = [...new Set(c.draftIds)]
+      .filter((id) => !used.has(id))
+      .flatMap((id) => byId.get(id) ?? []);
     const [first] = named;
     if (!first) continue;
     for (const d of named) used.add(d.id);

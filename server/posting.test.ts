@@ -203,7 +203,7 @@ describe('consolidated preview', () => {
 
   it("only typo-fixes the user's comments unless Polish mine too is ticked", async () => {
     const { addDraft, consolidate } = await openSession(
-      consolidated({ summary: '', comments: [] }),
+      consolidated({ summary: '', comments: [], summaryDraftIds: [] }),
     );
     await addDraft({ file: 'src/long.txt', line: 2, body: 'Hi' });
 
@@ -217,7 +217,7 @@ describe('consolidated preview', () => {
 
   it("keeps draft text inside the fence even when it contains the fence's closing tag", async () => {
     const { addDraft, consolidate } = await openSession(
-      consolidated({ summary: '', comments: [] }),
+      consolidated({ summary: '', comments: [], summaryDraftIds: [] }),
     );
     await addDraft({
       file: 'src/long.txt',
@@ -291,7 +291,9 @@ describe('consolidated preview', () => {
   });
 
   it('skips the agent when there are no accepted drafts', async () => {
-    const { consolidate } = await openSession(consolidated({ summary: 'x', comments: [] }));
+    const { consolidate } = await openSession(
+      consolidated({ summary: 'x', comments: [], summaryDraftIds: [] }),
+    );
 
     const res = await consolidate();
 
@@ -392,15 +394,18 @@ describe('review preview', () => {
 
 describe('posting a review', () => {
   it('posts exactly one review at the session head with inline comments, and records it', async () => {
-    const { app, session, post } = await openSession();
+    const { app, session, addDraft, post } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Why uppercase?' }); // 1
+    await addDraft({ file: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines' }); // 2
 
     const res = await post({
       event: 'REQUEST_CHANGES',
       body: 'Needs work',
       comments: [
-        { path: 'src/long.txt', line: 2, endLine: 2, body: 'Why uppercase?' },
-        { path: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines' },
+        { path: 'src/long.txt', line: 2, endLine: 2, body: 'Why uppercase?', draftIds: [1] },
+        { path: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines', draftIds: [2] },
       ],
+      summaryDraftIds: [],
     });
 
     expect(res.statusCode).toBe(200);
@@ -451,7 +456,7 @@ describe('posting a review', () => {
       await new Promise((r) => setTimeout(r, 10));
 
     expect((await preview()).agentsRunning).toBe(true);
-    const res = await post({ event: 'COMMENT', body: 'Hi', comments: [] });
+    const res = await post({ event: 'COMMENT', body: 'Hi', comments: [], summaryDraftIds: [] });
 
     expect(res.statusCode).toBe(409);
     expect(github.posted).toEqual([]);
@@ -460,14 +465,25 @@ describe('posting a review', () => {
 
   it('refuses a second review for the session unless "post another" is explicit', async () => {
     const { session, app, post } = await openSession();
-    await post({ event: 'COMMENT', body: 'First', comments: [] });
+    await post({ event: 'COMMENT', body: 'First', comments: [], summaryDraftIds: [] });
 
-    const again = await post({ event: 'COMMENT', body: 'Second', comments: [] });
+    const again = await post({
+      event: 'COMMENT',
+      body: 'Second',
+      comments: [],
+      summaryDraftIds: [],
+    });
     expect(again.statusCode).toBe(409);
     expect(again.json<{ error: string }>().error).toMatch(/already posted/);
     expect(github.posted).toHaveLength(1);
 
-    const another = await post({ event: 'COMMENT', body: 'Second', comments: [], another: true });
+    const another = await post({
+      event: 'COMMENT',
+      body: 'Second',
+      comments: [],
+      summaryDraftIds: [],
+      another: true,
+    });
     expect(another.statusCode).toBe(200);
     expect(github.posted.map((p) => p.review.body)).toEqual(['First', 'Second']);
     const list = await app.inject({
@@ -481,7 +497,7 @@ describe('posting a review', () => {
     const { post } = await openSession();
     github.viewerLogin = 'octocat'; // the PR's author
 
-    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [], summaryDraftIds: [] });
 
     expect(res.statusCode).toBe(422);
     expect(res.json<{ error: string }>().error).toBe("GitHub doesn't allow approving your own PR");
@@ -493,13 +509,16 @@ describe('posting a review', () => {
     github.viewerLogin = 'OctoCat'; // the PR's author is 'octocat'
 
     expect((await preview()).ownPr).toBe(true);
-    expect((await post({ event: 'APPROVE', body: 'LGTM', comments: [] })).statusCode).toBe(422);
+    expect(
+      (await post({ event: 'APPROVE', body: 'LGTM', comments: [], summaryDraftIds: [] }))
+        .statusCode,
+    ).toBe(422);
   });
 
   it("approves someone else's PR", async () => {
     const { post } = await openSession();
 
-    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [], summaryDraftIds: [] });
 
     expect(res.statusCode).toBe(200);
     expect(github.posted.map((p) => p.review.event)).toEqual(['APPROVE']);
@@ -510,15 +529,30 @@ describe('posting a review', () => {
     github.viewerLogin = 'octocat';
     github.fail.viewer = new Error('gh: not logged in');
 
-    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [], summaryDraftIds: [] });
 
     expect(res.statusCode).toBe(200);
     expect(github.posted.map((p) => p.review.event)).toEqual(['APPROVE']);
   });
 
+  it("rejects a post that doesn't name its drafts, without calling GitHub", async () => {
+    const { addDraft, post } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' }); // 1
+    const comment = { path: 'src/long.txt', line: 2, endLine: 2, body: 'Hm' };
+
+    for (const payload of [
+      { event: 'COMMENT', body: '', comments: [] }, // no summaryDraftIds
+      { event: 'COMMENT', body: '', comments: [comment], summaryDraftIds: [] }, // no draftIds
+      { event: 'COMMENT', body: '', comments: [{ ...comment, draftIds: [] }], summaryDraftIds: [] },
+    ]) {
+      expect((await post(payload)).statusCode).toBe(400);
+    }
+    expect(github.posted).toEqual([]);
+  });
+
   it('rejects an unknown event without calling GitHub', async () => {
     const { post } = await openSession();
-    const res = await post({ event: 'MERGE', body: '', comments: [] });
+    const res = await post({ event: 'MERGE', body: '', comments: [], summaryDraftIds: [] });
     expect(res.statusCode).toBe(400);
     expect(github.posted).toEqual([]);
   });
@@ -526,9 +560,16 @@ describe('posting a review', () => {
   it('keeps a review id beyond JavaScript numbers exactly', async () => {
     const { app, session, post } = await openSession();
     const huge = '9007199254740993'; // 2^53 + 1: a JS number would read 9007199254740992
-    github.postResult = () => ({ id: huge, url: 'https://github.com/x', comments: [] });
+    github.postResult = () => ({
+      id: huge,
+      url: 'https://github.com/x',
+      comments: [],
+      summaryDraftIds: [],
+    });
 
-    expect((await post({ event: 'COMMENT', body: 'Hi', comments: [] })).json()).toMatchObject({
+    expect(
+      (await post({ event: 'COMMENT', body: 'Hi', comments: [], summaryDraftIds: [] })).json(),
+    ).toMatchObject({
       githubReviewId: huge,
     });
     const list = await app.inject({
@@ -544,7 +585,7 @@ describe('posting a review', () => {
       throw new Error('HTTP 422: Line could not be resolved');
     };
 
-    const res = await post({ event: 'COMMENT', body: 'Hi', comments: [] });
+    const res = await post({ event: 'COMMENT', body: 'Hi', comments: [], summaryDraftIds: [] });
 
     expect(res.statusCode).toBe(502);
     expect(res.json<{ error: string }>().error).toMatch(/Line could not be resolved/);
@@ -603,6 +644,22 @@ describe('posted drafts', () => {
     ]);
   });
 
+  it('drops a draft id the agent repeats inside one comment, so the review can still be posted', async () => {
+    const { addDraft, addAgentDraft, consolidate, postPreview } = await openSession(
+      consolidated({
+        summary: '',
+        comments: [{ draftIds: [1, 1, 2], body: 'Keep this lowercase.' }],
+      }),
+    );
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'why uppercse?' }); // 1
+    addAgentDraft({ file: 'src/long.txt', line: 2, body: 'Inconsistent casing' }); // 2
+
+    const p = (await consolidate()).json<ReviewPreview>();
+
+    expect(p.comments.map((c) => c.draftIds)).toEqual([[1, 2]]);
+    expect((await postPreview(p)).statusCode).toBe(200);
+  });
+
   it('leaves every draft as it was when GitHub rejects the review', async () => {
     const { addDraft, preview, postPreview, drafts } = await openSession();
     await addDraft({ file: 'src/long.txt', line: 2, body: 'Why uppercase?' });
@@ -647,6 +704,28 @@ describe('posted drafts', () => {
 
     expect(res.statusCode).toBe(409);
     expect(res.json<{ error: string }>().error).toMatch(/changed since the preview/);
+    expect(github.posted).toEqual([]);
+  });
+
+  it('refuses a draft a rebase left stale, or one named twice, and posts nothing', async () => {
+    const { addDraft, addAgentDraft, post } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' }); // 1
+    addAgentDraft({ file: 'src/long.txt', line: 17, body: 'Old', anchoredSha: 'an-older-head' }); // 2, stale
+    const comment = (draftIds: number[]) => ({
+      path: 'src/long.txt',
+      line: 2,
+      endLine: 2,
+      body: 'Hm',
+      draftIds,
+    });
+
+    for (const payload of [
+      { comments: [comment([2])], summaryDraftIds: [] }, // stale
+      { comments: [comment([1])], summaryDraftIds: [1] }, // named twice
+    ]) {
+      const res = await post({ event: 'COMMENT', body: '', ...payload });
+      expect(res.statusCode).toBe(409);
+    }
     expect(github.posted).toEqual([]);
   });
 

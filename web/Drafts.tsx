@@ -77,7 +77,7 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
     <section ref={panel} className="panel">
       <h2>Drafts</h2>
       <p className="muted">
-        {posting} of {drafts.drafts.length} drafts will be {words.published}
+        {posting} of {drafts.drafts.length - posted.length} drafts will be {words.published}
       </p>
       {drafts.loadError !== null && (
         <p role="alert">Could not load the drafts: {drafts.loadError}</p>

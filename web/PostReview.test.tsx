@@ -93,7 +93,7 @@ describe('PostReview', () => {
   it('consolidates, then posts nothing until the preview is confirmed, then posts the edited review once', async () => {
     const fetchMock = stubApi();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
 
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
     const first = await screen.findByLabelText('Comment on src/app.ts:2');
@@ -138,7 +138,7 @@ describe('PostReview', () => {
   it('asks for your own comments to be polished too when "Polish mine too" is ticked', async () => {
     const fetchMock = stubApi();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
 
     await user.click(screen.getByLabelText('Polish mine too'));
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
@@ -152,7 +152,7 @@ describe('PostReview', () => {
   it("disables Approve on the viewer's own PR and says why", async () => {
     stubApi({ consolidate: async () => Response.json({ ...preview, ownPr: true }) });
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     const approve = await screen.findByLabelText<HTMLInputElement>('Approve');
@@ -169,7 +169,7 @@ describe('PostReview', () => {
   it("offers Approve on someone else's PR without the explanation", async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect((await screen.findByLabelText<HTMLInputElement>('Approve')).disabled).toBe(false);
@@ -179,7 +179,7 @@ describe('PostReview', () => {
   it('defaults to Comment and labels multi-line comments with their range', async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect(await screen.findByLabelText('Comment on src/app.ts:4–6')).toBeTruthy();
@@ -189,7 +189,7 @@ describe('PostReview', () => {
   it('previews the summary and each comment as rendered Markdown', async () => {
     stubApi();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
     await screen.findByLabelText('Review summary');
 
@@ -227,7 +227,7 @@ describe('PostReview', () => {
       },
     });
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect(await screen.findByText(/Consolidating drafts with Claude/)).toBeTruthy();
@@ -254,7 +254,7 @@ describe('PostReview', () => {
       },
     });
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect((await screen.findByRole('alert')).textContent).toMatch(
@@ -273,7 +273,7 @@ describe('PostReview', () => {
   it('requires an explicit "post another review" once a review was posted for this session', async () => {
     const fetchMock = stubApi({ previous: [posted] });
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect(await screen.findByText(/A review was already posted for this session/)).toBeTruthy();
@@ -291,7 +291,7 @@ describe('PostReview', () => {
     stubApi();
     const emit = stubEvents();
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
 
     emit('runs', [run('working')]);
     expect(screen.getByText(/Reviewers are still running/)).toBeTruthy();
@@ -334,7 +334,7 @@ describe('PostReview', () => {
         }),
     });
     const user = userEvent.setup();
-    render(<PostReview sessionId={1} />);
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
     await user.type(await screen.findByLabelText('Review summary'), ' edited');
 

@@ -55,7 +55,7 @@ export function DraftsPanel({
             fileName={`review-${repoName(session.repo)}-local-${session.id}.md`}
           />
         ) : (
-          <PostReview sessionId={session.id} />
+          <PostReview sessionId={session.id} onPosted={drafts.reload} />
         )}
       </footer>
     </aside>

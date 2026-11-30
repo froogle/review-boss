@@ -19,8 +19,15 @@ function Elapsed() {
 }
 
 // Spec §10: Claude consolidation (falling back to the plain drafts if it fails or is
-// skipped), then a fully editable preview, posted only on explicit confirm.
-export function PostReview({ sessionId }: { sessionId: number }): JSX.Element {
+// skipped), then a fully editable preview, posted only on explicit confirm. `onPosted`: the
+// review went out, so its drafts are posted now (#20) and the queue should load them again.
+export function PostReview({
+  sessionId,
+  onPosted,
+}: {
+  sessionId: number;
+  onPosted: () => void;
+}): JSX.Element {
   const [polishMine, setPolishMine] = useState(false);
   const agentsRunning = useAgentsRunning(sessionId);
   const { phase, setPhase, consolidate, openPlain } = usePostingPhase(sessionId, polishMine);
@@ -76,7 +83,10 @@ export function PostReview({ sessionId }: { sessionId: number }): JSX.Element {
       preview={phase.preview}
       previous={phase.previous}
       agentsRunning={agentsRunning}
-      onPosted={(review) => setPhase({ kind: 'posted', review })}
+      onPosted={(review) => {
+        setPhase({ kind: 'posted', review });
+        onPosted();
+      }}
       onCancel={() => setPhase({ kind: 'closed' })}
     />
   );
