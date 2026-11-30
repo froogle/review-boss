@@ -1,6 +1,6 @@
 import { errorCode, errorMessage } from '../../shared/errors';
 import type { Exec } from '../exec';
-import { isJsonObject, type JsonObject, parseJsonObject } from '../json';
+import { isJsonObject, type JsonObject, parseJsonObject, stringOrEmpty } from '../json';
 
 // Which AgentRunner backend main.ts builds (spec §6.8, ADR 0002). REVIEW_BOSS_RUNNER=cli|hc decides;
 // unset, it is hc when `hc` is on PATH, its server answers and its terminals can start claude, else
@@ -39,45 +39,74 @@ export async function chooseRunner(
       return { kind: 'cli', fallback };
     }
     // The same lookup a run does (`env ... claude`), in the hc core's environment; no terminal.
-    let problem: string | null;
+    let fallback: string | null;
     try {
-      problem = claudeProblem(
+      fallback = claudeCheckFallback(
         await run(['exec', '--json', '--timeout', '10', 'env', 'claude', '--version']),
       );
     } catch (e) {
-      if (e === timedOut)
-        return { kind: 'cli', fallback: 'hc terminals did not start claude in time' };
-      problem = `hc exec failed: ${errorMessage(e).split('\n', 1)[0] ?? ''}`;
+      fallback =
+        e === timedOut
+          ? 'hc terminals did not start claude in time'
+          : `hc exec failed (${hcExecProblem(e)}); is hc up to date?`;
     }
-    if (problem === null) return { kind: 'hc', fallback: null };
-    return {
-      kind: 'cli',
-      fallback: `hc terminals cannot start claude (${problem}); is claude on the hc server's PATH?`,
-    };
+    return { kind: fallback === null ? 'hc' : 'cli', fallback };
   } finally {
     clearTimeout(timer);
   }
 }
 
-// Why the output of `hc exec --json ... claude --version` shows claude cannot start, or null when
-// it started. hc exits 0 whatever the program did: the result is in the JSON (stdout and stderr in
-// base64), or an `error` object when hc itself could not run it.
-function claudeProblem(output: string): string | null {
-  let result: JsonObject | undefined;
-  try {
-    result = parseJsonObject(output);
-  } catch {
-    result = undefined;
-  }
-  if (result === undefined) return 'no result from hc exec';
-  const error = result['error'];
-  if (isJsonObject(error))
-    return typeof error['message'] === 'string' ? error['message'] : 'hc exec reported an error';
+const cannot = (problem: string) => `hc terminals cannot start claude (${problem})`;
+
+// The fallback reason the output of `hc exec --json ... claude --version` gives, or null when
+// claude started. hc exits 0 whatever the program did: the result is in the JSON (stdout and
+// stderr in base64), or an `error` object when hc itself could not run it. Only a failure of
+// claude itself points at claude's PATH.
+function claudeCheckFallback(output: string): string | null {
+  const result = objectOrUndefined(output);
+  const error = hcError(result);
+  if (error !== undefined) return cannot(error);
+  if (result?.['code'] === undefined) return cannot('no result from hc exec');
+  if (result['timed_out'] === true) return cannot('claude --version timed out');
   if (result['code'] === 0) return null;
-  if (result['timed_out'] === true) return 'claude --version timed out';
-  const stderr = typeof result['stderr'] === 'string' ? result['stderr'] : '';
-  const firstLine = Buffer.from(stderr, 'base64').toString().split('\n', 1)[0] ?? '';
-  if (firstLine !== '') return firstLine;
+  const stderr = Buffer.from(stringOrEmpty(result['stderr']), 'base64').toString();
   const signal = result['signal'];
-  return typeof signal === 'string' ? `killed by ${signal}` : `exit code ${String(result['code'])}`;
+  let problem = stderr.split('\n', 1)[0] ?? '';
+  if (problem === '')
+    problem =
+      typeof signal === 'string'
+        ? `killed by ${signal}`
+        : `exit code ${JSON.stringify(result['code'])}`;
+  return `${cannot(problem)}; is claude on the hc server's PATH?`;
+}
+
+// What went wrong when `hc exec` itself failed (execFile rejected): hc's `error` message on its
+// stdout, else the first non-empty line of its stderr, else the error's own first line.
+function hcExecProblem(e: unknown): string {
+  const failed = isJsonObject(e) ? e : {};
+  const stderrLine = stringOrEmpty(failed['stderr'])
+    .split('\n')
+    .find((line) => line.trim() !== '');
+  return (
+    hcError(objectOrUndefined(stringOrEmpty(failed['stdout']))) ??
+    stderrLine ??
+    errorMessage(e).split('\n', 1)[0] ??
+    ''
+  );
+}
+
+// hc's message when it reports `{"error":{"message":...}}`, else undefined.
+function hcError(result: JsonObject | undefined): string | undefined {
+  const error = result?.['error'];
+  if (!isJsonObject(error)) return undefined;
+  return typeof error['message'] === 'string' ? error['message'] : 'hc exec reported an error';
+}
+
+// Untrusted text that should hold a JSON object; anything else, invalid JSON included, is undefined.
+function objectOrUndefined(text: string): JsonObject | undefined {
+  try {
+    return parseJsonObject(text);
+  } catch {
+    return undefined;
+  }
 }

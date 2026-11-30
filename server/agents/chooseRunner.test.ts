@@ -71,34 +71,70 @@ describe('chooseRunner', () => {
     });
   });
 
+  const onPath = "; is claude on the hc server's PATH?";
   it.each([
     [
       'killed by a signal',
       async () => execResult({ code: null, signal: 'SIGKILL' }),
-      'killed by SIGKILL',
+      `hc terminals cannot start claude (killed by SIGKILL)${onPath}`,
     ],
     [
       'timed out in hc',
       async () => execResult({ code: null, signal: 'SIGKILL', timed_out: true }),
-      'claude --version timed out',
+      'hc terminals cannot start claude (claude --version timed out)',
+    ],
+    [
+      'timed out in hc, with code 0',
+      async () => execResult({ code: 0, timed_out: true }),
+      'hc terminals cannot start claude (claude --version timed out)',
     ],
     [
       'an hc error',
       async () =>
         JSON.stringify({ error: { kind: 'spawn_failed', message: 'cannot start claude' } }),
-      'cannot start claude',
+      'hc terminals cannot start claude (cannot start claude)',
     ],
-    ['unreadable output', async () => 'not json', 'no result from hc exec'],
     [
-      'hc exec failing',
-      () =>
-        Promise.reject(new Error("Command failed: hc exec\nerror: unrecognized subcommand 'exec'")),
-      'hc exec failed: Command failed: hc exec',
+      'unreadable output',
+      async () => 'not json',
+      'hc terminals cannot start claude (no result from hc exec)',
     ],
-  ])('falls back to the CLI when the claude check shows %s', async (_, claudeCheck, problem) => {
-    const choice = await chooseRunner({}, hcWith(claudeCheck));
-    expect(choice.kind).toBe('cli');
-    expect(choice.fallback).toContain(`hc terminals cannot start claude (${problem})`);
+    [
+      'a result without a code',
+      async () => '{}',
+      'hc terminals cannot start claude (no result from hc exec)',
+    ],
+  ])('falls back to the CLI when the claude check shows %s', async (_, claudeCheck, fallback) => {
+    expect(await chooseRunner({}, hcWith(claudeCheck))).toEqual({ kind: 'cli', fallback });
+  });
+
+  // How Node's execFile rejects when hc exits non-zero: the message repeats the whole command.
+  const commandFailed = (stdout: string, stderr: string) =>
+    Object.assign(
+      new Error(`Command failed: hc exec --json --timeout 10 env claude --version\n${stderr}`),
+      { code: 1, stdout, stderr },
+    );
+  it.each([
+    [
+      "hc's error object on stdout",
+      commandFailed(
+        JSON.stringify({ error: { kind: 'spawn_failed', message: 'cannot start claude: gone' } }),
+        'ignored\n',
+      ),
+      'cannot start claude: gone',
+    ],
+    [
+      "the first line of hc's stderr",
+      commandFailed('', "\nerror: unrecognized subcommand 'exec'\nusage: hc ...\n"),
+      "error: unrecognized subcommand 'exec'",
+    ],
+    ['the error message otherwise', new Error('spawn hc EACCES\nmore'), 'spawn hc EACCES'],
+  ])('when hc exec fails, the reason names %s and points at hc', async (_, error, problem) => {
+    const failing = hcWith(() => Promise.reject(error));
+    expect(await chooseRunner({}, failing)).toEqual({
+      kind: 'cli',
+      fallback: `hc exec failed (${problem}); is hc up to date?`,
+    });
   });
 
   it('falls back to the CLI when the claude check does not finish within the same budget', async () => {
