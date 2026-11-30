@@ -478,4 +478,53 @@ describe('PostReview', () => {
     const status = await screen.findByRole('status');
     expect(within(status).getByRole('link').getAttribute('href')).toBe(posted.url);
   });
+
+  // A browser closes the modal anyway on a second Escape (#15): the post's outcome still shows.
+  describe('closed by the browser while the review is posting', () => {
+    function postingThenClosed(result: () => Response) {
+      let settle!: () => void;
+      stubApi({ post: () => new Promise((resolve) => (settle = () => resolve(result()))) });
+      const user = userEvent.setup();
+      const onPosted = vi.fn();
+      render(<PostReview sessionId={1} onPosted={onPosted} />);
+      return {
+        onPosted,
+        async start() {
+          await user.click(screen.getByRole('button', { name: 'Post review…' }));
+          await user.type(await screen.findByLabelText('Review summary'), ' edited');
+          await user.click(screen.getByLabelText('Request changes'));
+          await user.click(screen.getByRole('button', { name: 'Post review' }));
+          await screen.findByText('Posting review to GitHub');
+          act(() => dialog().close());
+          settle();
+        },
+      };
+    }
+
+    it('opens again with the error, the summary and the event when the post fails', async () => {
+      const flow = postingThenClosed(() =>
+        Response.json({ error: 'GitHub rejected the review: Nope' }, { status: 502 }),
+      );
+      await flow.start();
+
+      const modal = await screen.findByRole<HTMLDialogElement>('dialog', { name: 'Post review' });
+      expect(modal.open).toBe(true);
+      expect(within(modal).getByRole('alert').textContent).toBe(
+        'Posting failed: GitHub rejected the review: Nope',
+      );
+      expect(screen.getByLabelText<HTMLTextAreaElement>('Review summary').value).toBe(
+        '**Comments outside the diff** edited',
+      );
+      expect(screen.getByLabelText<HTMLInputElement>('Request changes').checked).toBe(true);
+    });
+
+    it('stays closed when the post goes through, and the footer links it', async () => {
+      const flow = postingThenClosed(() => Response.json(posted));
+      await flow.start();
+
+      await vi.waitFor(() => expect(flow.onPosted).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.getByRole('status').textContent).toMatch(/^Posted ✓/);
+    });
+  });
 });

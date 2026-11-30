@@ -40,6 +40,7 @@ export function ReviewPreviewForm({
   previous,
   agentsRunning,
   onPosted,
+  onPostFailed,
   onCancel,
 }: {
   sessionId: number;
@@ -47,12 +48,13 @@ export function ReviewPreviewForm({
   previous: PostedReview[];
   agentsRunning: boolean;
   onPosted: (review: PostedReview) => void;
+  onPostFailed: () => void; // after the error is shown
   onCancel: () => void;
 }): JSX.Element {
   const [body, setBody] = useState(preview.body);
   const [event, setEvent] = useState<ReviewEvent>('COMMENT');
   const [another, setAnother] = useState(false);
-  const { posting, error, post } = usePosting(sessionId, onPosted);
+  const { posting, error, post } = usePosting(sessionId, onPosted, onPostFailed);
   const last = previous.at(-1);
 
   return (
@@ -97,7 +99,11 @@ export function ReviewPreviewForm({
 
 // Posting the review to GitHub; on failure the form stays, with the error. `another`: post even
 // though a review was posted for this session before.
-function usePosting(sessionId: number, onPosted: (review: PostedReview) => void) {
+function usePosting(
+  sessionId: number,
+  onPosted: (review: PostedReview) => void,
+  onFailed: () => void,
+) {
   const [posting, setPosting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function post({
@@ -122,6 +128,7 @@ function usePosting(sessionId: number, onPosted: (review: PostedReview) => void)
     } catch (e) {
       setPosting(false);
       setError(errorMessage(e));
+      onFailed();
     }
   }
   return { posting, error, post };

@@ -80,7 +80,9 @@ export function PostReview({
 // The posting flow in a native modal <dialog> (backdrop, focus trap, Escape to close), opened on
 // mount: consolidation (or the plain drafts), the preview, then the posted review's link.
 // Closing it (Cancel, Close or Escape) unmounts it, which stops a running consolidation. While a
-// review is posting it stays open (Escape too, like the disabled Cancel), so the outcome shows.
+// review is posting it stays open (Escape too, like the disabled Cancel), so the outcome shows. A
+// browser may close it anyway (a second Escape can't be refused): then it stays mounted until the
+// post settles, and opens again to show a failure with the edits, or goes once the review is out.
 function PostReviewDialog({
   sessionId,
   polishMine,
@@ -103,15 +105,20 @@ function PostReviewDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once when the modal opens
   }, []);
   const close = () => ref.current?.close();
+  const closedWhilePosting = useRef(false);
+  const posting = () => !!ref.current?.querySelector('form[aria-busy="true"]');
 
   return (
     <dialog
       ref={ref}
       className="panel post-dialog stack"
       aria-label="Post review"
-      onClose={onClose}
+      onClose={() => {
+        if (posting()) closedWhilePosting.current = true;
+        else onClose();
+      }}
       onCancel={(e) => {
-        if (ref.current?.querySelector('form[aria-busy="true"]')) e.preventDefault();
+        if (posting()) e.preventDefault();
       }}
     >
       <PhaseView
@@ -123,6 +130,12 @@ function PostReviewDialog({
         onPosted={(review) => {
           setPhase({ kind: 'posted', review });
           onPosted(review);
+          if (closedWhilePosting.current) onClose();
+        }}
+        onPostFailed={() => {
+          if (!closedWhilePosting.current) return;
+          closedWhilePosting.current = false;
+          ref.current?.showModal();
         }}
         onClose={close}
       />
@@ -138,6 +151,7 @@ function PhaseView({
   consolidate,
   openPlain,
   onPosted,
+  onPostFailed,
   onClose,
 }: {
   phase: Phase;
@@ -146,6 +160,7 @@ function PhaseView({
   consolidate: () => Promise<void>;
   openPlain: () => Promise<void>;
   onPosted: (review: PostedReview) => void;
+  onPostFailed: () => void;
   onClose: () => void;
 }): JSX.Element | null {
   if (phase.kind === 'closed') return null;
@@ -195,6 +210,7 @@ function PhaseView({
       previous={phase.previous}
       agentsRunning={agentsRunning}
       onPosted={onPosted}
+      onPostFailed={onPostFailed}
       onCancel={onClose}
     />
   );
