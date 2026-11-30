@@ -71,6 +71,20 @@ export function listDrafts(db: Db, sessionId: number): Draft[] {
   return rows.map(fromRow);
 }
 
+// The PR history (#21): the drafts of every session on the same repo and PR, open or closed; a
+// local session's history is its own drafts. Each draft's lines are at its own `anchoredSha`.
+export function listPrHistory(db: Db, sessionId: number): Draft[] {
+  const rows = db
+    .prepare<[number], Row>(
+      `${SELECT} JOIN sessions s ON s.id = drafts.session_id JOIN sessions cur ON cur.id = ?
+       WHERE s.id = cur.id
+          OR (cur.kind = 'pr' AND s.kind = 'pr' AND s.repo_id = cur.repo_id AND s.pr_number = cur.pr_number)
+       ORDER BY drafts.file, drafts.line, drafts.end_line, drafts.id`,
+    )
+    .all(sessionId);
+  return rows.map(fromRow);
+}
+
 export function addDraft(db: Db, d: NewDraft): Draft {
   const { lastInsertRowid } = db
     .prepare(

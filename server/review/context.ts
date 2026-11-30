@@ -1,6 +1,7 @@
 import { matchesGlob } from 'node:path';
 
 import type { Db } from '../db';
+import { type Draft, listPrHistory } from '../drafts';
 import type { Exec } from '../exec';
 import { findRepo, type GitHub } from '../github';
 import { getReviewThreads, type ReviewThread, syncReviewThreads } from '../reviewThreads';
@@ -18,6 +19,7 @@ export interface ReviewContext {
   // Discovered rules (§5), read from the BASE commit so a PR can't rewrite its own rules (ADR 0001).
   rules: DiscoveredRules;
   threads: ReviewThread[]; // existing GitHub review threads, so covered points aren't re-raised
+  priorDrafts: Draft[]; // the PR history's accepted, discarded and posted drafts (#21)
 }
 
 // `config`: the repo config, already parsed (see ReviewPlan).
@@ -40,9 +42,18 @@ export async function gatherContext(
   );
   const rules = await discoverRules(exec, session.worktreePath, session.baseSha, changedPaths);
   const diff = await reviewDiff(range, largePrOptions(config));
+  const priorDrafts = listPrHistory(db, session.id).filter((d) => d.state !== 'suggested');
   // A local session (#32) has no PR: no description, linked issues or GitHub threads.
   if (session.kind === 'local') {
-    return { title: session.title, body: '', linkedIssues: [], threads: [], diff, rules };
+    return {
+      title: session.title,
+      body: '',
+      linkedIssues: [],
+      threads: [],
+      priorDrafts,
+      diff,
+      rules,
+    };
   }
 
   const repo = findRepo(db, session.repo);
@@ -67,6 +78,7 @@ export async function gatherContext(
 
   return {
     threads,
+    priorDrafts,
     title: pr.title,
     body: pr.body,
     linkedIssues,
@@ -120,15 +132,7 @@ export function buildPrompt(
     ctx.linkedIssues.length > 0
       ? ctx.linkedIssues.map((i) => `#${i.number} ${i.title}\n${i.body}`).join('\n\n')
       : '(none)';
-  const threads =
-    ctx.threads.length > 0
-      ? ctx.threads
-          .map((t) => {
-            const where = `${t.path}:${t.line}${t.outdated ? ' (outdated)' : ''}`;
-            return [where, ...t.comments.map((c) => `  ${c.author}: ${c.body}`)].join('\n');
-          })
-          .join('\n\n')
-      : '(none)';
+  const prior = renderPriorIssues(ctx);
   const untrusted = `### Title
 ${ctx.title}
 
@@ -138,8 +142,8 @@ ${ctx.body || '(empty)'}
 ### Linked issues
 ${issues}
 
-### Existing review threads
-${threads}
+### Prior issues
+${prior}
 
 ${renderReviewDiff(ctx.diff, session)}`.replaceAll(FENCE, 'untrusted_pr_content'); // so PR text can't close the fence early
 
@@ -159,3 +163,37 @@ ${untrusted}
 }
 
 const FENCE = 'untrusted-pr-content';
+
+// Prior issues (#21): the PR history's decided drafts, then each GitHub review thread (its root
+// comment, replies indented). One short line each. A posted draft whose thread is listed is left
+// out: the thread says the same and has the replies.
+function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
+  const threadIds = new Set(threads.map((t) => String(t.id)));
+  const items = [
+    ...priorDrafts
+      .filter((d) => d.githubCommentId === null || !threadIds.has(d.githubCommentId))
+      .map(
+        (d) =>
+          `- ${span(d.file, d.line, d.endLine)} (${d.state}, at ${d.anchoredSha.slice(0, 7)}): ${firstLine(d.body)}`,
+      ),
+    ...threads.map((t) => {
+      const where = `${span(t.path, t.startLine ?? t.line, t.line)} (GitHub thread${t.outdated ? ', outdated' : ''})`;
+      const [root = '', ...replies] = t.comments.map((c) => `${c.author}: ${firstLine(c.body)}`);
+      return [`- ${where} ${root}`, ...replies.map((r) => `  - ${r}`)].join('\n');
+    }),
+  ];
+  return items.length > 0 ? items.join('\n') : '(none)';
+}
+
+const span = (file: string, line: number, end: number) =>
+  end === line ? `${file}:${line}` : `${file}:${line}-${end}`;
+
+// A short description: the first non-blank line, cut to a bounded length.
+function firstLine(text: string): string {
+  const line =
+    text
+      .split('\n')
+      .find((l) => l.trim() !== '')
+      ?.trim() ?? '';
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
+}

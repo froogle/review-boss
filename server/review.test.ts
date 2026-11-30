@@ -108,16 +108,17 @@ async function openSession(...scripts: FakeScript[]) {
     )
       ? cartographer
       : spawn)(cmd, args, opts);
+  const github = prGitHub();
   const app = buildApp({
     home,
     roots: [root],
-    github: prGitHub(),
+    github,
     runner: createCliRunner({ spawn: routed, userHome: '/home/user' }),
     now: () => new Date('2026-11-28T12:00:00.000Z'),
   });
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: repoPath } });
   const session = await createSessionAndWait(app, repoPath, 8);
-  return { app, spawn, session };
+  return { app, spawn, session, github };
 }
 
 type App = ReturnType<typeof buildApp>;
@@ -722,6 +723,182 @@ describe('transcripts and re-run with extra instructions (#11)', () => {
         ['**Fresh**\n\nFresh', 'suggested'],
       ]),
     );
+    await app.close();
+  });
+});
+
+describe('prior issues (#21)', () => {
+  const f = (title: string, file: string, line: number) => ({
+    severity: 'minor',
+    file,
+    line,
+    title,
+    body: `${title}: details.`,
+  });
+  const three = {
+    summary: 'Three.',
+    findings: [
+      f('Accepted point', 'auth.js', 2),
+      f('Discarded point', 'auth.js', 1),
+      f('Undecided point', 'CLAUDE.md', 1),
+    ],
+    rulesUsed: [],
+  };
+  const reviewing = (result: object) => ({
+    events: withResult(sample, { structured_output: result }),
+  });
+
+  // The prior-issues section of a recorded reviewer prompt; it sits inside the untrusted fence.
+  function priorIssues(prompt: string | undefined): string {
+    if (prompt === undefined) throw new Error('the agent got no prompt');
+    const start = prompt.indexOf('### Prior issues');
+    expect(start).toBeGreaterThan(prompt.indexOf('<untrusted-pr-content>'));
+    const end = prompt.indexOf('\n### ', start);
+    expect(end).toBeLessThan(prompt.indexOf('</untrusted-pr-content>'));
+    return prompt.slice(start, end);
+  }
+
+  async function decide(app: App, sessionId: number, decisions: Record<string, string>) {
+    const url = `/api/sessions/${sessionId}/drafts`;
+    const drafts = (await app.inject({ method: 'GET', url })).json<DraftView[]>();
+    for (const [title, state] of Object.entries(decisions)) {
+      const draft = drafts.find((d) => d.body.startsWith(`**${title}**`));
+      if (!draft) throw new Error(`no draft titled ${title}`);
+      await app.inject({ method: 'PATCH', url: `${url}/${draft.id}`, payload: { state } });
+    }
+  }
+
+  it('lists accepted and discarded drafts from earlier runs, not suggested ones', async () => {
+    const { app, spawn, session } = await openSession(reviewing(three), { events: sample });
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+    await decide(app, session.id, { 'Accepted point': 'accepted', 'Discarded point': 'discarded' });
+
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+
+    const short = session.headSha.slice(0, 7);
+    const prior = priorIssues(spawn.calls[1]?.args[1]);
+    expect(prior).toContain(`- auth.js:2 (accepted, at ${short}): **Accepted point**`);
+    expect(prior).toContain(`- auth.js:1 (discarded, at ${short}): **Discarded point**`);
+    expect(prior).not.toContain('Undecided point');
+    await app.close();
+  });
+
+  it('tells every reviewer not to raise prior issues again', async () => {
+    const { app, spawn, session } = await openSession();
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/review` });
+    const finished = (runs: AgentRun[]) =>
+      runs.length > 0 && runs.every((r) => r.status === 'done' || r.status === 'error');
+    for (let i = 0; i < 500 && !finished(await agents(app, session.id)); i++)
+      await new Promise((r) => setTimeout(r, 10));
+
+    expect(spawn.calls.length).toBeGreaterThan(1);
+    for (const { args } of spawn.calls) {
+      expect(args[args.indexOf('--append-system-prompt') + 1]).toContain(
+        'Issues listed under "Prior issues" have already been raised or ruled out. Don\'t raise them again unless the problem is materially different or in a different place.',
+      );
+    }
+    await app.close();
+  });
+
+  it('describes each draft by the first line of its body, cut to 200 characters', async () => {
+    const { app, spawn, session } = await openSession();
+    const add = (line: number, body: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/sessions/${session.id}/drafts`,
+        payload: { file: 'auth.js', line, body },
+      });
+    await add(1, '\nFirst line.\n\nSecond paragraph.');
+    await add(2, 'x'.repeat(300));
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+
+    const prior = priorIssues(spawn.calls[0]?.args[1]);
+    expect(prior).toMatch(/- auth\.js:1 \(accepted, at \w{7}\): First line\.\n/);
+    expect(prior).not.toContain('Second paragraph.');
+    expect(prior).toContain(`: ${'x'.repeat(199)}…\n`);
+    await app.close();
+  });
+
+  it('lists the root comment of each GitHub review thread, replies under it', async () => {
+    const { app, spawn, session } = await openSession();
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+
+    expect(priorIssues(spawn.calls[0]?.args[1])).toContain(
+      '- auth.js:2 (GitHub thread) alice: Use bind parameters here.\n  - mallory: Will fix later.',
+    );
+    await app.close();
+  });
+
+  it("lists a closed session's drafts in a new session on the same PR, not another PR's", async () => {
+    const { app, spawn, session, github } = await openSession(reviewing(three), {
+      events: sample,
+    });
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+    await decide(app, session.id, { 'Accepted point': 'accepted', 'Discarded point': 'discarded' });
+    // PR #9 in the same repo has an accepted draft of its own.
+    await runGit(join(tmp, 'seed'), 'push', join(tmp, 'origin.git'), 'login:refs/pull/9/head');
+    github.prs.set(9, fakePr({ number: 9, title: 'Other' }));
+    const other = await createSessionAndWait(app, repoPath, 9);
+    await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${other.id}/drafts`,
+      payload: { file: 'auth.js', line: 2, body: 'Only about PR 9.' },
+    });
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/close` });
+
+    const again = await createSessionAndWait(app, repoPath, 8);
+    expect(again.id).not.toBe(session.id);
+    await app.inject({ method: 'POST', url: `/api/sessions/${again.id}/agents/security/run` });
+    await waitFor(app, again.id, 'done');
+
+    const prior = priorIssues(spawn.calls[1]?.args[1]);
+    expect(prior).toContain('(accepted, at');
+    expect(prior).toContain('**Accepted point**');
+    expect(prior).toContain('(discarded, at');
+    expect(prior).toContain('**Discarded point**');
+    expect(prior).not.toContain('Undecided point');
+    expect(prior).not.toContain('Only about PR 9.');
+    await app.close();
+  });
+
+  it("lists a posted draft once: its GitHub thread stands for it, with the thread's replies", async () => {
+    const { app, spawn, session, github } = await openSession();
+    const mine = (
+      await app.inject({
+        method: 'POST',
+        url: `/api/sessions/${session.id}/drafts`,
+        payload: { file: 'auth.js', line: 2, body: 'Use bind parameters here.' },
+      })
+    ).json<DraftView>();
+    // The posted comment becomes thread root 11 (the fixture's thread, with mallory's reply).
+    github.postResult = () => ({
+      id: '500',
+      url: 'https://github.com/x',
+      comments: [{ id: '11' }],
+    });
+    const posted = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/posted-reviews`,
+      payload: {
+        event: 'COMMENT',
+        body: '',
+        comments: [{ path: 'auth.js', line: 2, endLine: 2, body: mine.body, draftIds: [mine.id] }],
+        summaryDraftIds: [],
+      },
+    });
+    expect(posted.statusCode).toBe(200);
+
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+
+    const prior = priorIssues(spawn.calls[0]?.args[1]);
+    expect(prior.match(/Use bind parameters here\./g)).toHaveLength(1);
+    expect(prior).toContain('(GitHub thread) alice: Use bind parameters here.');
     await app.close();
   });
 });
