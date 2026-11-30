@@ -1,6 +1,6 @@
 # ADR 0004: Node chat as a stateless multi-turn agent
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-11-30
 - Ticket: #30
 
