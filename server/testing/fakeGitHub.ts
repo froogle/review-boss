@@ -3,6 +3,7 @@ import {
   GhPostError,
   type GhReviewComment,
   type GitHub,
+  type PostedReviewIds,
   type PrFilters,
   type PrSummary,
   type PullRequest,
@@ -11,16 +12,18 @@ import {
 } from '../github';
 
 // An in-memory GitHub for tests: PRs, issues and review comments are plain fixture objects,
-// posted reviews are recorded, and `calls` lists every operation asked for (name + args).
+// posted reviews are recorded with the ids they got, and `calls` lists every operation asked for
+// (name + args).
 export interface FakeGitHub extends GitHub {
   prs: Map<number, PullRequest>;
   issues: Map<string, { title: string; body: string }>; // by URL
   comments: Map<number, GhReviewComment[]>; // by PR number
-  posted: { number: number; review: ReviewPayload }[];
+  posted: { number: number; review: ReviewPayload; ids: PostedReviewIds }[];
   viewerLogin: string; // who gh acts as (default 'me'; fakePr's author is 'octocat')
   calls: { op: keyof GitHub; args: unknown[] }[];
-  // Answers postReview (default: a new review id + URL), or throws to make it fail.
-  postResult: (number: number) => { id: number; url: string };
+  // Answers postReview (default: a new review id + URL, and a new id for each thread's comment),
+  // or throws to make it fail.
+  postResult: (number: number, review: ReviewPayload) => PostedReviewIds;
   // Makes the next calls of `op` fail with this error (until the key is deleted).
   fail: Partial<Record<keyof GitHub, Error>>;
 }
@@ -42,6 +45,7 @@ export const fakePr = (over: Partial<PullRequest> = {}): PullRequest => ({
 
 export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): FakeGitHub {
   const [owner, name] = (opts.slug ?? 'acme/widgets').split('/', 2);
+  let nextCommentId = 2000;
   const gh: FakeGitHub = {
     prs: new Map((opts.prs ?? [fakePr()]).map((p) => [p.number, p])),
     issues: new Map(),
@@ -50,9 +54,10 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     viewerLogin: 'me',
     calls: [],
     fail: {},
-    postResult: (n) => ({
-      id: 1000 + gh.posted.length,
+    postResult: (n, review) => ({
+      id: String(1000 + gh.posted.length),
       url: `https://github.com/${owner}/${name}/pull/${n}#pullrequestreview-${1000 + gh.posted.length}`,
+      comments: review.threads.map(() => ({ id: String(nextCommentId++) })),
     }),
     async slug(repo: RepoRow) {
       record('slug', [repo.path]);
@@ -96,9 +101,9 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     async postReview(repo: RepoRow, number: number, review: ReviewPayload) {
       record('postReview', [repo.path, number]);
       try {
-        const res = gh.postResult(number);
-        gh.posted.push({ number, review });
-        return res;
+        const ids = gh.postResult(number, review);
+        gh.posted.push({ number, review, ids });
+        return ids;
       } catch (e) {
         throw new GhPostError(errorMessage(e));
       }

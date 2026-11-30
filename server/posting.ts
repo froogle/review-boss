@@ -27,7 +27,7 @@ export interface ReviewPreview {
 export interface PostedReview {
   id: number;
   sessionId: number;
-  githubReviewId: number;
+  githubReviewId: string; // GitHub's 64-bit review id, as text
   event: ReviewEvent;
   url: string;
   postedAt: string;
@@ -169,21 +169,15 @@ export async function postReview(
   review: { event: ReviewEvent; body: string; comments: PreviewComment[] },
 ): Promise<PostedReview> {
   const payload = {
-    commit_id: session.headSha,
+    commitSha: session.headSha,
     event: review.event,
     body: review.body,
-    comments: review.comments.map((c) =>
-      c.endLine === c.line
-        ? { path: c.path, side: 'RIGHT', line: c.line, body: c.body }
-        : {
-            path: c.path,
-            side: 'RIGHT',
-            start_side: 'RIGHT',
-            start_line: c.line,
-            line: c.endLine,
-            body: c.body,
-          },
-    ),
+    threads: review.comments.map((c) => ({
+      path: c.path,
+      startLine: c.line,
+      line: c.endLine,
+      body: c.body,
+    })),
   };
   const repo = findRepo(deps.db, session.repo);
   if (!repo) throw new Error(`${session.repo} is not a known repo`);
@@ -207,7 +201,7 @@ export async function postReview(
 export function listPostedReviews(db: Db, sessionId: number): PostedReview[] {
   return db
     .prepare<[number], PostedReview>(
-      `SELECT id, session_id AS sessionId, github_review_id AS githubReviewId, event, url, posted_at AS postedAt
+      `SELECT id, session_id AS sessionId, CAST(github_review_id AS TEXT) AS githubReviewId, event, url, posted_at AS postedAt
        FROM posted_reviews WHERE session_id = ? ORDER BY id`,
     )
     .all(sessionId);

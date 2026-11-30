@@ -303,7 +303,7 @@ Enabled when all agents have finished (or errored) and you choose to post.
    - Write a review summary (including off-diff comments, §9).
    - **Your hand-written comments are only typo-fixed**, unless you tick "Polish mine too".
 2. **Preview screen** — edit any comment or the summary; choose **Comment / Request changes / Approve**.
-3. **Confirm → post** as **one** GitHub review with inline comments via `gh api` (`POST /repos/{owner}/{repo}/pulls/{n}/reviews`), as your `gh` user.
+3. **Confirm → post** as **one** GitHub review with inline comments via `gh api graphql`, as your `gh` user: a pending review, one thread per inline comment, then the submit; a failure part-way deletes the pending review ([ADR 0003](adr/0003-graphql-posting.md)).
 
 Nothing is posted without the preview confirmation.
 

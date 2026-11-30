@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 
 import { openDb } from './db';
 import type { Exec } from './exec';
-import { ghGitHub, GhPostError, type RepoRow, withSlugCache } from './github';
-import { parseJson } from './json';
+import { ghGitHub, GhPostError, type RepoRow, type ReviewPayload, withSlugCache } from './github';
+import { isJsonObject, parseJson } from './json';
 
 // The gh adapter's contract: which `gh` commands each operation runs and how it reads their
 // output. Everything else in the server is tested against FakeGitHub.
@@ -159,90 +159,236 @@ describe('ghGitHub', () => {
     );
   });
 
-  it('posts a review from a temp file it removes afterwards', async () => {
-    const dir = join(tmp, 'post');
-    let payload: unknown;
-    const { exec, calls } = stubExec((args) => {
-      const input = args[args.indexOf('--input') + 1];
-      if (input === undefined) throw new Error('gh api was not given --input');
-      payload = parseJson(readFileSync(input, 'utf8'));
-      return { id: 55, html_url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-55' };
-    });
-    const review = {
-      commit_id: 'h',
-      event: 'COMMENT',
-      body: 'Hi',
-      comments: [{ path: 'a.ts', line: 1, body: 'x' }],
+  describe('posting a review', () => {
+    // A gh that answers `gh api graphql --input <file>` by the operation named at the start of
+    // the file's query, and records each operation with its variables.
+    function stubGraphql(answer: (op: string) => unknown) {
+      const ops: { op: string; variables: unknown }[] = [];
+      const { exec, calls } = stubExec((args) => {
+        expect(args.slice(0, 3)).toEqual(['api', 'graphql', '--input']);
+        const request = parseJson(readFileSync(args[3] ?? '', 'utf8'));
+        if (!isJsonObject(request) || typeof request['query'] !== 'string')
+          throw new Error('not a GraphQL request');
+        const op = /^(?:query|mutation) (\w+)/.exec(request['query'])?.[1] ?? '?';
+        ops.push({ op, variables: request['variables'] });
+        return answer(op);
+      });
+      return { exec, calls, ops, names: () => ops.map((o) => o.op) };
+    }
+
+    // GitHub's answers to a post that goes through; each new thread's comment gets the next id.
+    // Ids are beyond 2^53, where a JS number would round them: they must stay text throughout.
+    function github() {
+      let comment = 9_007_199_254_741_001n;
+      return (op: string): unknown => {
+        if (op === 'PullRequestId')
+          return { data: { repository: { pullRequest: { id: 'PR_7' } } } };
+        if (op === 'CreateReview')
+          return { data: { addPullRequestReview: { pullRequestReview: { id: 'PRR_1' } } } };
+        if (op === 'AddThread') {
+          const nodes = [{ fullDatabaseId: String(comment++) }];
+          return { data: { addPullRequestReviewThread: { thread: { comments: { nodes } } } } };
+        }
+        if (op === 'SubmitReview') {
+          const pullRequestReview = {
+            fullDatabaseId: '9007199254740993',
+            url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9007199254740993',
+          };
+          return { data: { submitPullRequestReview: { pullRequestReview } } };
+        }
+        if (op === 'DeleteReview')
+          return { data: { deletePullRequestReview: { clientMutationId: null } } };
+        throw new Error(`unexpected operation ${op}`);
+      };
+    }
+    // GitHub's answers, except that `failing` fails with `error`.
+    const failAt = (failing: string, error: Error) => {
+      const answer = github();
+      return (op: string) => (op === failing ? error : answer(op));
     };
-    expect(await ghGitHub(exec, dir).postReview(repo(), 7, review)).toEqual({
-      id: 55,
-      url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-55',
-    });
-    expect(payload).toEqual(review);
-    expect(calls[0]?.args.slice(0, 4)).toEqual([
-      'api',
-      '--method',
-      'POST',
-      'repos/acme/widgets/pulls/7/reviews',
-    ]);
-    expect(readdirSync(dir)).toEqual([]);
-  });
+    // How gh fails when GitHub answers a GraphQL request with errors: the body on stdout, exit 1.
+    const graphqlFailure = (...messages: string[]) =>
+      Object.assign(new Error('Command failed: gh api graphql'), {
+        stdout: JSON.stringify({
+          data: null,
+          errors: messages.map((message) => ({ type: 'UNPROCESSABLE', message })),
+        }),
+        stderr: `gh: ${messages.join('\n')}\n`,
+      });
 
-  it("turns gh's refusal into a GhPostError with gh's message, and still removes the file", async () => {
-    const dir = join(tmp, 'refused');
-    const { exec } = stubExec(() =>
-      Object.assign(new Error('exit 1'), { stderr: 'HTTP 422: Line could not be resolved\n' }),
-    );
-    const post = ghGitHub(exec, dir).postReview(repo(), 7, {
-      commit_id: 'h',
-      event: 'COMMENT',
-      body: '',
-      comments: [],
+    const review = (threads: ReviewPayload['threads'] = []): ReviewPayload => ({
+      commitSha: 'abc123',
+      event: 'REQUEST_CHANGES',
+      body: 'Needs work',
+      threads,
     });
-    await expect(post).rejects.toThrow(GhPostError);
-    await expect(post).rejects.toThrow('HTTP 422: Line could not be resolved');
-    expect(existsSync(dir) && readdirSync(dir)).toEqual([]);
-  });
+    const threads = [
+      { path: 'a.ts', startLine: 4, line: 4, body: 'One line' },
+      // User text goes in the request file as it is: gh never reads it as @file or a number.
+      { path: 'src/b.ts', startLine: 2, line: 5, body: '@notes.md "quoted" 123' },
+    ];
+    const post = (exec: Exec, dir: string, payload = review(threads)) =>
+      ghGitHub(exec, join(tmp, dir)).postReview(repo(), 7, payload);
+    const removed = (dir: string) =>
+      expect(existsSync(join(tmp, dir)) && readdirSync(join(tmp, dir))).toEqual([]);
 
-  it("puts GitHub's error message and errors[] from gh's stdout into the GhPostError", async () => {
-    const githubError = {
-      message: 'Unprocessable Entity',
-      errors: ['Review Can not approve your own pull request', { message: 'Second problem' }],
-      documentation_url: 'https://docs.github.com/rest/pulls/reviews',
-      status: '422',
-    };
-    const { exec } = stubExec(() =>
-      Object.assign(new Error('exit 1'), {
-        stdout: JSON.stringify(githubError),
-        stderr: 'gh: Unprocessable Entity (HTTP 422)\n',
-      }),
-    );
-    const post = ghGitHub(exec, join(tmp, 'json-error')).postReview(repo(), 7, {
-      commit_id: 'h',
-      event: 'APPROVE',
-      body: '',
-      comments: [],
+    it('creates a pending review, adds each thread, then submits it, and returns their ids', async () => {
+      const { exec, calls, ops } = stubGraphql(github());
+
+      const posted = await post(exec, 'graphql-post');
+
+      expect(ops).toEqual([
+        { op: 'PullRequestId', variables: { owner: 'acme', name: 'widgets', number: 7 } },
+        // no event: the review stays pending until it is submitted
+        {
+          op: 'CreateReview',
+          variables: { input: { pullRequestId: 'PR_7', commitOID: 'abc123' } },
+        },
+        {
+          op: 'AddThread',
+          variables: {
+            input: {
+              pullRequestReviewId: 'PRR_1',
+              path: 'a.ts',
+              line: 4,
+              side: 'RIGHT',
+              body: 'One line',
+            },
+          },
+        },
+        {
+          op: 'AddThread',
+          variables: {
+            input: {
+              pullRequestReviewId: 'PRR_1',
+              path: 'src/b.ts',
+              line: 5,
+              side: 'RIGHT',
+              startLine: 2,
+              startSide: 'RIGHT',
+              body: '@notes.md "quoted" 123',
+            },
+          },
+        },
+        {
+          op: 'SubmitReview',
+          variables: {
+            input: { pullRequestReviewId: 'PRR_1', event: 'REQUEST_CHANGES', body: 'Needs work' },
+          },
+        },
+      ]);
+      expect(posted).toEqual({
+        id: '9007199254740993',
+        url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9007199254740993',
+        comments: [{ id: '9007199254741001' }, { id: '9007199254741002' }],
+      });
+      expect(calls.every((c) => c.cwd === '/dev/widgets')).toBe(true);
+      removed('graphql-post');
     });
-    await expect(post).rejects.toThrow(
-      'Unprocessable Entity: Review Can not approve your own pull request; Second problem',
-    );
-  });
 
-  it('shows an errors[] entry without a message as its JSON', async () => {
-    const entry = { resource: 'PullRequestReview', field: 'event', code: 'invalid' };
-    const { exec } = stubExec(() =>
-      Object.assign(new Error('exit 1'), {
-        stdout: JSON.stringify({ message: 'Validation Failed', errors: [entry] }),
+    it('submits a review without inline comments straight after creating it', async () => {
+      const { exec, names } = stubGraphql(github());
+      expect((await post(exec, 'no-threads', review())).comments).toEqual([]);
+      expect(names()).toEqual(['PullRequestId', 'CreateReview', 'SubmitReview']);
+    });
+
+    it("deletes the pending review when a thread fails, with GitHub's message", async () => {
+      const { exec, ops, names } = stubGraphql(
+        failAt('AddThread', graphqlFailure('Line could not be resolved', 'Path is invalid')),
+      );
+
+      const posting = post(exec, 'thread-fails');
+
+      await expect(posting).rejects.toThrow(GhPostError);
+      await expect(posting).rejects.toThrow(/^Line could not be resolved; Path is invalid$/);
+      expect(names()).toEqual(['PullRequestId', 'CreateReview', 'AddThread', 'DeleteReview']);
+      expect(ops.at(-1)?.variables).toEqual({ input: { pullRequestReviewId: 'PRR_1' } });
+      removed('thread-fails');
+    });
+
+    it("deletes the pending review when the submit fails, with GitHub's message", async () => {
+      const { exec, names } = stubGraphql(
+        failAt('SubmitReview', graphqlFailure('Can not approve your own pull request')),
+      );
+
+      await expect(post(exec, 'submit-fails')).rejects.toThrow(
+        /^Can not approve your own pull request$/,
+      );
+      expect(names().slice(-2)).toEqual(['SubmitReview', 'DeleteReview']);
+    });
+
+    it("deletes nothing when the review can't be created (the user's own pending review stays)", async () => {
+      const { exec, names } = stubGraphql(
+        failAt(
+          'CreateReview',
+          graphqlFailure('User can only have one pending review per pull request'),
+        ),
+      );
+
+      await expect(post(exec, 'create-fails')).rejects.toThrow(
+        /^User can only have one pending review per pull request$/,
+      );
+      expect(names()).toEqual(['PullRequestId', 'CreateReview']);
+    });
+
+    it('says the review may still be on GitHub when deleting it fails too', async () => {
+      const answer = failAt('SubmitReview', graphqlFailure('Something went wrong'));
+      const { exec } = stubGraphql((op) =>
+        op === 'DeleteReview' ? graphqlFailure('Can not delete a submitted review') : answer(op),
+      );
+
+      await expect(post(exec, 'delete-fails')).rejects.toThrow(
+        'Something went wrong (the review could not be removed and may still be on GitHub, pending or submitted: Can not delete a submitted review)',
+      );
+    });
+
+    it("says a pending review may be left when the created review's id can't be read", async () => {
+      const answer = github();
+      const { exec, names } = stubGraphql((op) =>
+        op === 'CreateReview' ? { data: { addPullRequestReview: null } } : answer(op),
+      );
+
+      await expect(post(exec, 'create-unreadable')).rejects.toThrow(
+        /^Unexpected output from gh: .* \(a pending review may have been left on GitHub\)$/,
+      );
+      expect(names()).toEqual(['PullRequestId', 'CreateReview']);
+    });
+
+    it("falls back to gh's stderr, then to the error, when stdout has no GitHub error", async () => {
+      const stderrOnly = Object.assign(new Error('exit 1'), {
+        stdout: '',
+        stderr: 'error connecting to api.github.com\n',
+      });
+      const { exec } = stubGraphql(failAt('AddThread', stderrOnly));
+      await expect(post(exec, 'stderr-only')).rejects.toThrow(
+        /^error connecting to api.github.com$/,
+      );
+
+      const { exec: timedOut } = stubGraphql(
+        failAt('PullRequestId', new Error('gh api timed out after 600 s')),
+      );
+      await expect(post(timedOut, 'timed-out')).rejects.toThrow(/^gh api timed out after 600 s$/);
+      removed('stderr-only');
+      removed('timed-out');
+    });
+
+    it("reads GitHub's REST-style error (message and errors[]) from stdout too", async () => {
+      // e.g. an auth failure on the GraphQL endpoint answers in this shape
+      const entry = { resource: 'PullRequestReview', field: 'event', code: 'invalid' };
+      const restError = Object.assign(new Error('exit 1'), {
+        stdout: JSON.stringify({
+          message: 'Validation Failed',
+          errors: ['First problem', { message: 'Second problem' }, entry],
+          documentation_url: 'https://docs.github.com/graphql',
+        }),
         stderr: 'gh: Validation Failed (HTTP 422)\n',
-      }),
-    );
-    const post = ghGitHub(exec, join(tmp, 'json-entry')).postReview(repo(), 7, {
-      commit_id: 'h',
-      event: 'COMMENT',
-      body: '',
-      comments: [],
+      });
+      const { exec } = stubGraphql(failAt('PullRequestId', restError));
+
+      await expect(post(exec, 'rest-error')).rejects.toThrow(
+        `Validation Failed: First problem; Second problem; ${JSON.stringify(entry)}`,
+      );
     });
-    await expect(post).rejects.toThrow(`Validation Failed: ${JSON.stringify(entry)}`);
   });
 
   it("learns the viewer's login from gh api user", async () => {

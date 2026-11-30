@@ -53,12 +53,27 @@ export interface GhReviewComment {
   html_url: string;
 }
 
-// A review to post, in GitHub's pulls/<n>/reviews shape.
+// A review to post at `commitSha`. Each inline comment is a thread on head-side lines
+// startLine..line (startLine === line for one line).
+export interface ReviewThreadInput {
+  path: string;
+  startLine: number;
+  line: number;
+  body: string;
+}
 export interface ReviewPayload {
-  commit_id: string;
+  commitSha: string;
   event: string;
   body: string;
-  comments: Record<string, unknown>[];
+  threads: ReviewThreadInput[];
+}
+
+// A posted review. Ids are GitHub's fullDatabaseId (the REST id): a 64-bit number that GraphQL
+// sends as text, kept as text. `comments`: each thread's comment, in the payload's order.
+export interface PostedReviewIds {
+  id: string;
+  url: string;
+  comments: { id: string }[];
 }
 
 export class GhPostError extends Error {}
@@ -74,12 +89,9 @@ export interface GitHub {
   reviewComments(repo: RepoRow, number: number): Promise<GhReviewComment[]>;
   // The login of the user gh acts as (whose reviews these are). A PR's author is PullRequest.author.
   viewer(repo: RepoRow): Promise<string>;
-  // Throws GhPostError with GitHub's error message (else gh's) when GitHub refuses the review.
-  postReview(
-    repo: RepoRow,
-    number: number,
-    review: ReviewPayload,
-  ): Promise<{ id: number; url: string }>;
+  // Posts one pending review, adds its threads, then submits it (ADR 0003). Throws GhPostError
+  // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
+  postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -126,6 +138,10 @@ const PR_FIELDS = 'number,title,author,additions,deletions,changedFiles,isDraft'
 function ghObject(value: unknown): JsonObject {
   if (!isJsonObject(value)) throw new TypeError('Unexpected output from gh: expected an object');
   return value;
+}
+// The object at o.k1.k2…
+function ghPath(o: JsonObject, ...keys: string[]): JsonObject {
+  return keys.reduce((value, key) => ghObject(value[key]), o);
 }
 function ghArray(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new TypeError('Unexpected output from gh: expected an array');
@@ -263,12 +279,106 @@ function githubErrorDetail(e: unknown): string | null {
   } catch {
     return null; // not GitHub's JSON: gh's stderr says what went wrong
   }
-  if (!isJsonObject(body) || typeof body['message'] !== 'string') return null;
+  if (!isJsonObject(body)) return null;
   const errors = (Array.isArray(body['errors']) ? body['errors'] : []).map((x: unknown) => {
     if (typeof x === 'string') return x;
     return isJsonObject(x) && typeof x['message'] === 'string' ? x['message'] : JSON.stringify(x);
   });
-  return errors.length === 0 ? body['message'] : `${body['message']}: ${errors.join('; ')}`;
+  const message = body['message'];
+  // A GraphQL error body has only errors[]; a REST one has a message and maybe errors[].
+  if (typeof message !== 'string') return errors.length === 0 ? null : errors.join('; ');
+  return errors.length === 0 ? message : `${message}: ${errors.join('; ')}`;
+}
+
+// What a failed gh call says: GitHub's error from stdout, else gh's stderr, else the error.
+function ghErrorText(e: unknown): string {
+  const detail = githubErrorDetail(e);
+  if (detail !== null) return detail;
+  const stderr =
+    e instanceof Error && 'stderr' in e && typeof e.stderr === 'string' ? e.stderr.trim() : '';
+  return stderr === '' ? errorMessage(e) : stderr;
+}
+
+// One GraphQL request; resolves to its `data`.
+type GraphQl = (query: string, variables: JsonObject) => Promise<JsonObject>;
+
+const PULL_REQUEST_ID = `query PullRequestId($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } }
+}`;
+const CREATE_REVIEW = `mutation CreateReview($input: AddPullRequestReviewInput!) {
+  addPullRequestReview(input: $input) { pullRequestReview { id } }
+}`;
+const ADD_THREAD = `mutation AddThread($input: AddPullRequestReviewThreadInput!) {
+  addPullRequestReviewThread(input: $input) { thread { comments(first: 1) { nodes { fullDatabaseId } } } }
+}`;
+const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
+  submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
+}`;
+const DELETE_REVIEW = `mutation DeleteReview($input: DeletePullRequestReviewInput!) {
+  deletePullRequestReview(input: $input) { clientMutationId }
+}`;
+
+const threadInput = (pullRequestReviewId: string, t: ReviewThreadInput) => ({
+  pullRequestReviewId,
+  path: t.path,
+  line: t.line,
+  side: 'RIGHT',
+  ...(t.startLine !== t.line && { startLine: t.startLine, startSide: 'RIGHT' }),
+  body: t.body,
+});
+
+// Posting as a pending review (ADR 0003): create it with no event (so it stays pending), add each
+// thread in order, then submit it with the event and body. Only a review this call created is
+// ever deleted: if the user already has a pending review on the PR, the create fails and theirs
+// stays as it is.
+async function postPendingReview(
+  graphql: GraphQl,
+  slug: string,
+  number: number,
+  review: ReviewPayload,
+): Promise<PostedReviewIds> {
+  const [owner, name] = slug.split('/', 2);
+  let created: JsonObject;
+  try {
+    const found = await graphql(PULL_REQUEST_ID, { owner, name, number });
+    const pullRequestId = ghString(ghPath(found, 'repository', 'pullRequest'), 'id');
+    created = await graphql(CREATE_REVIEW, {
+      input: { pullRequestId, commitOID: review.commitSha },
+    });
+  } catch (e) {
+    throw new GhPostError(ghErrorText(e));
+  }
+  let reviewId: string;
+  try {
+    reviewId = ghString(ghPath(created, 'addPullRequestReview', 'pullRequestReview'), 'id');
+  } catch (e) {
+    throw new GhPostError(`${errorMessage(e)} (a pending review may have been left on GitHub)`);
+  }
+  try {
+    const comments: { id: string }[] = [];
+    for (const thread of review.threads) {
+      // One at a time: the ids come back in order, and the first failure stops the post.
+      const added = await graphql(ADD_THREAD, { input: threadInput(reviewId, thread) });
+      const nodes = ghPath(added, 'addPullRequestReviewThread', 'thread', 'comments')['nodes'];
+      const first = ghObject(ghArray(nodes)[0]);
+      comments.push({ id: ghString(first, 'fullDatabaseId') });
+    }
+    const submitted = await graphql(SUBMIT_REVIEW, {
+      input: { pullRequestReviewId: reviewId, event: review.event, body: review.body },
+    });
+    const posted = ghPath(submitted, 'submitPullRequestReview', 'pullRequestReview');
+    return { id: ghString(posted, 'fullDatabaseId'), url: ghString(posted, 'url'), comments };
+  } catch (e) {
+    const message = ghErrorText(e);
+    try {
+      await graphql(DELETE_REVIEW, { input: { pullRequestReviewId: reviewId } });
+    } catch (deleteError) {
+      throw new GhPostError(
+        `${message} (the review could not be removed and may still be on GitHub, pending or submitted: ${ghErrorText(deleteError)})`,
+      );
+    }
+    throw new GhPostError(message);
+  }
 }
 
 // The `gh` CLI adapter (spec §2: all GitHub access goes through gh). Runs in the repo's checkout.
@@ -326,26 +436,19 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
       return ghString(ghObject(await gh(repo, ['api', 'user'])), 'login');
     },
     async postReview(repo, number, review) {
-      const endpoint = `repos/${await slug(repo)}/pulls/${number}/reviews`;
-      // gh api can't take a nested array of objects as flags, so the body goes in a file.
-      await mkdir(tmpDir, { recursive: true });
-      const input = join(tmpDir, `review-${randomUUID()}.json`);
-      await writeFile(input, JSON.stringify(review));
-      try {
-        const output = await gh(repo, ['api', '--method', 'POST', endpoint, '--input', input]);
-        const res = ghObject(output);
-        return { id: ghNumber(res, 'id'), url: ghString(res, 'html_url') };
-      } catch (e) {
-        const detail = githubErrorDetail(e);
-        if (detail !== null) throw new GhPostError(detail);
-        const stderr =
-          e instanceof Error && 'stderr' in e && typeof e.stderr === 'string'
-            ? e.stderr.trim()
-            : '';
-        throw new GhPostError(stderr === '' ? errorMessage(e) : stderr);
-      } finally {
-        await rm(input, { force: true });
-      }
+      // Each request goes in a file, so user text (bodies, paths) never passes through gh's
+      // flag parsing (`-F` reads `@x` as a file) or the command line.
+      const graphql: GraphQl = async (query, variables) => {
+        await mkdir(tmpDir, { recursive: true });
+        const input = join(tmpDir, `graphql-${randomUUID()}.json`);
+        await writeFile(input, JSON.stringify({ query, variables }));
+        try {
+          return ghPath(ghObject(await gh(repo, ['api', 'graphql', '--input', input])), 'data');
+        } finally {
+          await rm(input, { force: true });
+        }
+      };
+      return postPendingReview(graphql, await slug(repo), number, review);
     },
   };
 }

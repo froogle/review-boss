@@ -59,8 +59,10 @@ const recording = (inner: AgentRunner): AgentRunner => {
 async function openSession(...scripts: FakeScript[]) {
   spawn = fakeClaude(...(scripts.length > 0 ? scripts : [hanging]));
   github = fakeGitHub();
-  github.postResult = () => ({
-    id: 9001,
+  const defaultResult = github.postResult;
+  github.postResult = (n, review) => ({
+    ...defaultResult(n, review),
+    id: '9001',
     url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9001',
   });
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'), 7, {
@@ -377,27 +379,25 @@ describe('posting a review', () => {
       {
         number: 7,
         review: {
-          commit_id: session.headSha,
+          commitSha: session.headSha,
           event: 'REQUEST_CHANGES',
           body: 'Needs work',
-          comments: [
-            { path: 'src/long.txt', side: 'RIGHT', line: 2, body: 'Why uppercase?' },
-            {
-              path: 'src/long.txt',
-              side: 'RIGHT',
-              start_side: 'RIGHT',
-              start_line: 17,
-              line: 18,
-              body: 'Two lines',
-            },
+          threads: [
+            { path: 'src/long.txt', startLine: 2, line: 2, body: 'Why uppercase?' },
+            { path: 'src/long.txt', startLine: 17, line: 18, body: 'Two lines' },
           ],
+        },
+        ids: {
+          id: '9001',
+          url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9001',
+          comments: [{ id: '2000' }, { id: '2001' }],
         },
       },
     ]);
     const recorded = {
       id: expect.any(Number) as unknown,
       sessionId: session.id,
-      githubReviewId: 9001,
+      githubReviewId: '9001', // GitHub's 64-bit id, as text
       event: 'REQUEST_CHANGES',
       url: 'https://github.com/acme/widgets/pull/7#pullrequestreview-9001',
       postedAt: '2026-11-28T10:00:00.000Z',
@@ -492,6 +492,21 @@ describe('posting a review', () => {
     const res = await post({ event: 'MERGE', body: '', comments: [] });
     expect(res.statusCode).toBe(400);
     expect(github.posted).toEqual([]);
+  });
+
+  it('keeps a review id beyond JavaScript numbers exactly', async () => {
+    const { app, session, post } = await openSession();
+    const huge = '9007199254740993'; // 2^53 + 1: a JS number would read 9007199254740992
+    github.postResult = () => ({ id: huge, url: 'https://github.com/x', comments: [] });
+
+    expect((await post({ event: 'COMMENT', body: 'Hi', comments: [] })).json()).toMatchObject({
+      githubReviewId: huge,
+    });
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${session.id}/posted-reviews`,
+    });
+    expect(list.json()).toMatchObject([{ githubReviewId: huge }]);
   });
 
   it('reports a gh failure as an error and records nothing', async () => {

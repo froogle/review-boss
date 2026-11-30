@@ -28,7 +28,7 @@ const plain = {
 const posted = {
   id: 1,
   sessionId: 1,
-  githubReviewId: 9001,
+  githubReviewId: '9001',
   event: 'APPROVE',
   url: 'https://github.com/acme/widgets/pull/7#r-9001',
   postedAt: '2026-11-28T10:00:00.000Z',
