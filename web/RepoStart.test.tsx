@@ -58,6 +58,15 @@ async function openRepo() {
 const tab = (name: string) => screen.getByRole('tab', { name });
 const panel = () => screen.getByRole('tabpanel');
 const filters = () => screen.getByRole('group', { name: 'Filter PRs' });
+// Whether each element comes after the one before it in the document.
+const inOrder = (first: Element, ...rest: Element[]) =>
+  rest.every((el, i) => {
+    const prev = i === 0 ? first : rest[i - 1];
+    return (
+      prev !== undefined &&
+      (prev.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+    );
+  });
 
 describe('repo screen modes', () => {
   it('shows the two modes as tabs, with Open a PR selected and its panel shown', async () => {
@@ -73,6 +82,8 @@ describe('repo screen modes', () => {
     expect(screen.getByRole('tabpanel', { name: 'Open a PR' })).toBe(panel());
     expect(within(panel()).getByRole('heading', { name: 'Open a pull request' })).toBeTruthy();
     expect(await within(panel()).findByRole('list', { name: 'Open PRs' })).toBeTruthy();
+    // Only the selected tab controls the panel, which shows its mode.
+    expect(tabs.map((t) => t.getAttribute('aria-controls'))).toEqual([panel().id, null]);
   });
 
   it('switches panels when a tab is clicked, and back', async () => {
@@ -92,6 +103,26 @@ describe('repo screen modes', () => {
     expect(screen.getByRole('tabpanel', { name: 'Open a PR' })).toBe(panel());
     expect(within(panel()).getByRole('heading', { name: 'Open a pull request' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Review your local changes' })).toBeNull();
+  });
+
+  it('does not switch tabs with the arrow keys', async () => {
+    await openRepo();
+
+    tab('Open a PR').focus();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(tab('Open a PR').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('tabpanel', { name: 'Open a PR' })).toBe(panel());
+  });
+
+  it('does not remember the mode: the repo opens on Open a PR again', async () => {
+    await openRepo();
+    await userEvent.click(tab('Review my changes'));
+    const stored = Object.keys(localStorage);
+    cleanup();
+
+    await openRepo();
+    expect(tab('Open a PR').getAttribute('aria-selected')).toBe('true');
+    expect(stored).toEqual([]);
   });
 });
 
@@ -121,6 +152,21 @@ describe('PR panel', () => {
     expect(strip.contains(within(panel()).getByRole('button', { name: 'Open PR' }))).toBe(false);
   });
 
+  it('lays the panel out as header row, filter strip, then the count and list', async () => {
+    await openRepo();
+    const list = await within(panel()).findByRole('list', { name: 'Open PRs' });
+
+    expect(
+      inOrder(
+        within(panel()).getByRole('heading', { name: 'Open a pull request' }),
+        within(panel()).getByLabelText('PR URL or number'),
+        filters(),
+        within(panel()).getByText('1 open PR'),
+        list,
+      ),
+    ).toBe(true);
+  });
+
   it('opens a listed PR from the panel', async () => {
     const fetchMock = await openRepo();
 
@@ -137,6 +183,11 @@ describe('PR panel', () => {
     await userEvent.click(within(panel()).getByRole('button', { name: 'Open PR' }));
     await waitFor(() =>
       expect(posted(fetchMock, '/api/sessions')).toEqual([{ repo: REPO, pr: '42' }]),
+    );
+    // Creation progress (here the failed start) shows under the header row, above the filters.
+    const progress = await within(panel()).findByRole('alert');
+    expect(inOrder(within(panel()).getByLabelText('PR URL or number'), progress, filters())).toBe(
+      true,
     );
   });
 });

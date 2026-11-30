@@ -32,7 +32,7 @@ export function RepoStart({
             id={`${id}-${m}`}
             role="tab"
             aria-selected={mode === m}
-            aria-controls={`${id}-panel`}
+            aria-controls={mode === m ? `${id}-panel` : undefined}
             className="mode-tab"
             onClick={() => setMode(m)}
           >
