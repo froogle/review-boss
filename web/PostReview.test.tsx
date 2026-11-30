@@ -11,16 +11,18 @@ afterEach(() => {
 
 const preview = {
   comments: [
-    { path: 'src/app.ts', line: 2, endLine: 2, body: 'Why uppercase?' },
-    { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this' },
+    { path: 'src/app.ts', line: 2, endLine: 2, body: 'Why uppercase?', draftIds: [1, 4] },
+    { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this', draftIds: [2] },
   ],
   body: '**Comments outside the diff**',
+  summaryDraftIds: [3],
   ownPr: false,
 };
 
 const plain = {
-  comments: [{ path: 'src/app.ts', line: 2, endLine: 2, body: 'why uppercse' }],
+  comments: [{ path: 'src/app.ts', line: 2, endLine: 2, body: 'why uppercse', draftIds: [1] }],
   body: '',
+  summaryDraftIds: [],
   ownPr: false,
   agentsRunning: false,
 };
@@ -115,13 +117,21 @@ describe('PostReview', () => {
     );
     const calls = postCalls(fetchMock);
     expect(calls).toHaveLength(1);
+    // Each comment names its drafts, and the summary's drafts go too, so they become posted (#20).
     expect(sentJson(calls[0])).toEqual({
       event: 'APPROVE',
       body: '**Comments outside the diff**\nLooks good',
       comments: [
-        { path: 'src/app.ts', line: 2, endLine: 2, body: 'Please keep lowercase' },
-        { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this' },
+        {
+          path: 'src/app.ts',
+          line: 2,
+          endLine: 2,
+          body: 'Please keep lowercase',
+          draftIds: [1, 4],
+        },
+        { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this', draftIds: [2] },
       ],
+      summaryDraftIds: [3],
     });
   });
 

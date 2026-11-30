@@ -507,6 +507,7 @@ describe('findings become suggested drafts (#8)', () => {
         anchoredSha: session.headSha,
         onDiff: false,
         stale: false,
+        githubCommentId: null,
       },
       expect.objectContaining({
         origin: 'agent',
@@ -521,6 +522,7 @@ describe('findings become suggested drafts (#8)', () => {
         suggestedFix: 'db.query(sql, [name])',
         onDiff: true,
         stale: false,
+        githubCommentId: null,
       }) as unknown,
     ]);
     await app.close();

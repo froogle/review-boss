@@ -1,5 +1,5 @@
 import type { Db } from './db';
-import type { Draft } from './drafts';
+import { type Draft, listDrafts, markPosted } from './drafts';
 import type { Exec } from './exec';
 import { findRepo, type GitHub } from './github';
 import type { Session } from './session';
@@ -10,19 +10,26 @@ import type { Session } from './session';
 export type ReviewEvent = 'COMMENT' | 'REQUEST_CHANGES' | 'APPROVE';
 export const REVIEW_EVENTS: ReviewEvent[] = ['COMMENT', 'REQUEST_CHANGES', 'APPROVE'];
 
-// An inline comment on head-side lines line..endLine.
+// An inline comment on head-side lines line..endLine. `draftIds`: the drafts it covers (one, or
+// several that consolidation merged), so that posting can mark them posted (#20).
 export interface PreviewComment {
   path: string;
   line: number;
   endLine: number;
   body: string;
+  draftIds: number[];
 }
 
 export interface ReviewPreview {
   comments: PreviewComment[];
   body: string;
+  summaryDraftIds: number[]; // the drafts under "Comments outside the diff" in `body`
   ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve
 }
+
+// The drafts a post names aren't all still accepted (discarded, deleted or already posted since
+// the preview was built): nothing is posted.
+export class DraftsChanged extends Error {}
 
 export interface PostedReview {
   id: number;
@@ -50,8 +57,10 @@ export function fenced(code: string, info = ''): string {
   return `${fence}${info}\n${code}\n${fence}`;
 }
 
-// One comment to render: where it goes, its text, and an optional replacement for its lines.
+// One comment to render: where it goes, its text, an optional replacement for its lines, and the
+// drafts it came from.
 export interface PreviewItem {
+  draftIds: number[];
   file: string;
   line: number;
   endLine: number;
@@ -61,6 +70,7 @@ export interface PreviewItem {
 }
 
 export const draftItem = (d: Draft): PreviewItem => ({
+  draftIds: [d.id],
   file: d.file,
   line: d.line,
   endLine: d.endLine,
@@ -92,6 +102,7 @@ export async function renderPreview(
       line: d.line,
       endLine: d.endLine,
       body: d.suggestion === null ? d.body : `${d.body}\n\n${fenced(d.suggestion, 'suggestion')}`,
+      draftIds: d.draftIds,
     }));
 
   const offDiff: string[] = [];
@@ -119,6 +130,7 @@ export async function renderPreview(
   return {
     comments,
     body: [summary, offDiffSection].filter(Boolean).join('\n\n'),
+    summaryDraftIds: items.filter((d) => !d.onDiff).flatMap((d) => d.draftIds),
     ownPr: ctx.ownPr,
   };
 }
@@ -162,12 +174,34 @@ export async function isOwnPr(deps: PostingDeps, session: Session): Promise<bool
   }
 }
 
-// Posts one review as the user's `gh` identity, at the session's head SHA.
+// Every draft a post names must be one the preview could include: accepted, not stale, and
+// named once.
+function checkDraftsUnchanged(db: Db, session: Session, ids: number[]): void {
+  const postable = new Set(
+    listDrafts(db, session.id)
+      .filter((d) => d.state === 'accepted' && !d.stale)
+      .map((d) => d.id),
+  );
+  if (new Set(ids).size !== ids.length || ids.some((id) => !postable.has(id)))
+    throw new DraftsChanged('The drafts changed since the preview; open it again');
+}
+
+// Posts one review as the user's `gh` identity, at the session's head SHA. Its drafts become
+// `posted` in the same transaction that records the review; a failed post changes nothing (#20).
 export async function postReview(
   deps: PostingDeps,
   session: Session,
-  review: { event: ReviewEvent; body: string; comments: PreviewComment[] },
+  review: {
+    event: ReviewEvent;
+    body: string;
+    comments: PreviewComment[];
+    summaryDraftIds: number[];
+  },
 ): Promise<PostedReview> {
+  checkDraftsUnchanged(deps.db, session, [
+    ...review.comments.flatMap((c) => c.draftIds),
+    ...review.summaryDraftIds,
+  ]);
   const payload = {
     commitSha: session.headSha,
     event: review.event,
@@ -183,11 +217,19 @@ export async function postReview(
   if (!repo) throw new Error(`${session.repo} is not a known repo`);
   const res = await deps.github.postReview(repo, session.prNumber, payload);
   const postedAt = deps.now().toISOString();
-  const { lastInsertRowid } = deps.db
-    .prepare(
-      `INSERT INTO posted_reviews (session_id, github_review_id, event, url, posted_at) VALUES (?, ?, ?, ?, ?)`,
-    )
-    .run(session.id, res.id, review.event, res.url, postedAt);
+  const { lastInsertRowid } = deps.db.transaction(() => {
+    markPosted(deps.db, session.id, [
+      ...review.comments.flatMap((c, i) =>
+        c.draftIds.map((id) => ({ id, githubCommentId: res.comments[i]?.id ?? null })),
+      ),
+      ...review.summaryDraftIds.map((id) => ({ id, githubCommentId: null })),
+    ]);
+    return deps.db
+      .prepare(
+        `INSERT INTO posted_reviews (session_id, github_review_id, event, url, posted_at) VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(session.id, res.id, review.event, res.url, postedAt);
+  })();
   return {
     id: Number(lastInsertRowid),
     sessionId: session.id,

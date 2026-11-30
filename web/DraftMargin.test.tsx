@@ -26,6 +26,7 @@ const draft = (id: number, line: number, title: string): Draft => ({
   anchoredSha: 'h'.repeat(40),
   onDiff: true,
   stale: false,
+  githubCommentId: null,
 });
 const drafts = [
   draft(1, 1, 'At the top'),

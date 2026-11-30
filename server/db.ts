@@ -193,6 +193,36 @@ const migrations: string[] = [
      updated_at TEXT NOT NULL,
      PRIMARY KEY (repo_id, agent_key)
    )`,
+  // #20: drafts that went out in a posted review are 'posted', with the GitHub comment each became
+  // (NULL for one in the review summary). SQLite can't alter a CHECK, so drafts is rebuilt.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TABLE drafts_old AS SELECT * FROM drafts;
+   DROP TABLE drafts;
+   CREATE TABLE drafts (
+     id INTEGER PRIMARY KEY,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     origin TEXT NOT NULL CHECK (origin IN ('user', 'agent')),
+     agent_run_id INTEGER,
+     state TEXT NOT NULL CHECK (state IN ('suggested', 'accepted', 'discarded', 'posted')),
+     file TEXT NOT NULL,
+     line INTEGER NOT NULL,
+     end_line INTEGER NOT NULL,
+     body TEXT NOT NULL,
+     suggested_fix TEXT,
+     anchored_sha TEXT NOT NULL,
+     on_diff INTEGER NOT NULL CHECK (on_diff IN (0, 1)),
+     finding_id INTEGER REFERENCES findings(id),
+     github_comment_id INTEGER,
+     CHECK ((origin = 'agent') = (agent_run_id IS NOT NULL)),
+     CHECK (1 <= line AND line <= end_line),
+     CHECK (github_comment_id IS NULL OR state = 'posted')
+   );
+   INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+                       suggested_fix, anchored_sha, on_diff, finding_id)
+     SELECT id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+            suggested_fix, anchored_sha, on_diff, finding_id FROM drafts_old;
+   DROP TABLE drafts_old;
+   CREATE INDEX drafts_by_session ON drafts (session_id);`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

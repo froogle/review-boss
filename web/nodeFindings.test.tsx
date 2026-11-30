@@ -71,6 +71,7 @@ const draftFor = (f: Finding, state: Draft['state']): Draft => ({
   anchoredSha: 'abc',
   onDiff: true,
   stale: false,
+  githubCommentId: null,
   severity: f.severity,
 });
 

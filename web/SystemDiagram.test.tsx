@@ -286,6 +286,7 @@ describe('SystemDiagram', () => {
       anchoredSha: 'h'.repeat(40),
       onDiff: true,
       stale: false,
+      githubCommentId: null,
     });
 
     it("marks a node with its worst severity and a count per severity, keeping 'changed' visible", async () => {

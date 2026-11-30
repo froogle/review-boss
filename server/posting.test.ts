@@ -8,7 +8,7 @@ import { createCliRunner } from './agents/cliRunner';
 import type { AgentInput, AgentRunner } from './agents/runner';
 import { buildApp } from './app';
 import { openDb } from './db';
-import { addDraft as insertDraft, type NewDraft } from './drafts';
+import { addDraft as insertDraft, type DraftView, type NewDraft, setDraftState } from './drafts';
 import type { ReviewPreview } from './posting';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { type FakeGitHub, fakeGitHub } from './testing/fakeGitHub';
@@ -121,7 +121,30 @@ async function openSession(...scripts: FakeScript[]) {
       url: `/api/sessions/${session.id}/consolidated-preview`,
       payload,
     });
-  return { app, session, addDraft, addAgentDraft, preview, post, consolidate };
+  const drafts = async () =>
+    (await app.inject({ method: 'GET', url: `/api/sessions/${session.id}/drafts` })).json<
+      DraftView[]
+    >();
+  // Posts a preview as it is, as the form does when nothing was edited.
+  const postPreview = (p: ReviewPreview, more: object = {}) =>
+    post({
+      event: 'COMMENT',
+      body: p.body,
+      comments: p.comments,
+      summaryDraftIds: p.summaryDraftIds,
+      ...more,
+    });
+  return {
+    app,
+    session,
+    addDraft,
+    addAgentDraft,
+    preview,
+    post,
+    postPreview,
+    consolidate,
+    drafts,
+  };
 }
 
 // The prompt and model the consolidation agent was started with.
@@ -162,9 +185,11 @@ describe('consolidated preview', () => {
           line: 2,
           endLine: 2,
           body: 'Keep this lowercase.\n\n```suggestion\nline 2\n```',
+          draftIds: [1, 2],
         },
       ],
       body: 'One naming issue.',
+      summaryDraftIds: [],
       ownPr: false,
     });
     const { prompt, model } = spawned();
@@ -217,7 +242,10 @@ describe('consolidated preview', () => {
 
     const p = (await consolidate()).json<ReviewPreview>();
 
-    expect(p.comments).toEqual([{ path: 'src/long.txt', line: 2, endLine: 2, body: 'Inline one' }]);
+    expect(p.comments).toEqual([
+      { path: 'src/long.txt', line: 2, endLine: 2, body: 'Inline one', draftIds: [1] },
+    ]);
+    expect(p.summaryDraftIds).toEqual([2]);
     expect(p.body).toBe(
       [
         'Summary.',
@@ -267,7 +295,7 @@ describe('consolidated preview', () => {
 
     const res = await consolidate();
 
-    expect(res.json()).toEqual({ comments: [], body: '', ownPr: false });
+    expect(res.json()).toEqual({ comments: [], body: '', summaryDraftIds: [], ownPr: false });
     expect(spawn.calls).toHaveLength(0);
   });
 });
@@ -281,8 +309,8 @@ describe('review preview', () => {
     const p = await preview();
 
     expect(p.comments).toEqual([
-      { path: 'src/long.txt', line: 2, endLine: 2, body: 'Why uppercase?' },
-      { path: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines' },
+      { path: 'src/long.txt', line: 2, endLine: 2, body: 'Why uppercase?', draftIds: [2] },
+      { path: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines', draftIds: [1] },
     ]);
     expect(p.body).toBe('');
   });
@@ -335,6 +363,7 @@ describe('review preview', () => {
         line: 2,
         endLine: 2,
         body: 'Lowercase it\n\n```suggestion\nline 2\n```',
+        draftIds: [1],
       },
     ]);
     expect(p.body).toMatch(/Same here\n\nSuggested fix:\n````\nline ```9```\n````$/);
@@ -524,5 +553,157 @@ describe('posting a review', () => {
       url: `/api/sessions/${session.id}/posted-reviews`,
     });
     expect(list.json()).toEqual([]);
+  });
+});
+
+// Each draft's text, state and the GitHub comment it became.
+const outcome = (ds: DraftView[]) =>
+  ds.map((d) => ({ body: d.body, state: d.state, githubCommentId: d.githubCommentId }));
+
+describe('posted drafts', () => {
+  it('moves the drafts in a posted review to posted, with the GitHub comment each became', async () => {
+    const { addDraft, preview, postPreview, drafts } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Why uppercase?' });
+    await addDraft({ file: 'src/long.txt', line: 9, body: 'Same bug here' }); // off the diff
+    await addDraft({ file: 'src/long.txt', line: 17, endLine: 18, body: 'Two lines' });
+
+    expect((await postPreview(await preview())).statusCode).toBe(200);
+
+    expect(outcome(await drafts())).toEqual([
+      { body: 'Why uppercase?', state: 'posted', githubCommentId: '2000' },
+      { body: 'Same bug here', state: 'posted', githubCommentId: null }, // went in the summary
+      { body: 'Two lines', state: 'posted', githubCommentId: '2001' },
+    ]);
+  });
+
+  it('marks every draft a consolidated comment merged, on and off the diff', async () => {
+    const { addDraft, addAgentDraft, consolidate, postPreview, drafts } = await openSession(
+      consolidated({
+        summary: 'Two points.',
+        comments: [
+          { draftIds: [1, 2], body: 'Keep this lowercase.' },
+          { draftIds: [3, 4], body: 'Same bug in both places.' }, // located by draft 3: off the diff
+        ],
+      }),
+    );
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'why uppercse?' }); // 1
+    addAgentDraft({ file: 'src/long.txt', line: 2, body: 'Inconsistent casing' }); // 2
+    await addDraft({ file: 'src/long.txt', line: 9, body: 'Same bug here' }); // 3, off the diff
+    addAgentDraft({ file: 'src/long.txt', line: 17, body: 'Same bug' }); // 4
+
+    const p = (await consolidate()).json<ReviewPreview>();
+    expect(p.summaryDraftIds).toEqual([3, 4]);
+    expect((await postPreview(p)).statusCode).toBe(200);
+
+    expect(outcome(await drafts())).toEqual([
+      { body: 'why uppercse?', state: 'posted', githubCommentId: '2000' },
+      { body: 'Inconsistent casing', state: 'posted', githubCommentId: '2000' },
+      { body: 'Same bug here', state: 'posted', githubCommentId: null },
+      { body: 'Same bug', state: 'posted', githubCommentId: null },
+    ]);
+  });
+
+  it('leaves every draft as it was when GitHub rejects the review', async () => {
+    const { addDraft, preview, postPreview, drafts } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Why uppercase?' });
+    github.postResult = () => {
+      throw new Error('Line could not be resolved');
+    };
+
+    expect((await postPreview(await preview())).statusCode).toBe(502);
+
+    expect(outcome(await drafts())).toEqual([
+      { body: 'Why uppercase?', state: 'accepted', githubCommentId: null },
+    ]);
+  });
+
+  it('sends only drafts accepted since the last post, and leaves posted ones out of consolidation', async () => {
+    const { addDraft, preview, postPreview, consolidate } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'First' });
+    await postPreview(await preview());
+
+    expect((await consolidate()).json<ReviewPreview>().comments).toEqual([]);
+    expect(spawn.calls).toHaveLength(0); // nothing left to consolidate
+
+    await addDraft({ file: 'src/long.txt', line: 17, body: 'Second' });
+    expect((await postPreview(await preview(), { another: true })).statusCode).toBe(200);
+    expect(github.posted.map((p) => p.review.threads.map((t) => t.body))).toEqual([
+      ['First'],
+      ['Second'],
+    ]);
+  });
+
+  it('refuses a preview whose drafts changed since it was built, and posts nothing', async () => {
+    const { session, app, addDraft, preview, postPreview } = await openSession();
+    const draft = (await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' })).json<DraftView>();
+    const p = await preview();
+    await app.inject({
+      method: 'PATCH',
+      url: `/api/sessions/${session.id}/drafts/${draft.id}`,
+      payload: { state: 'discarded' },
+    });
+
+    const res = await postPreview(p);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json<{ error: string }>().error).toMatch(/changed since the preview/);
+    expect(github.posted).toEqual([]);
+  });
+
+  it('refuses to post the same drafts twice', async () => {
+    const { addDraft, preview, postPreview } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' });
+    const p = await preview();
+    await postPreview(p);
+
+    expect((await postPreview(p, { another: true })).statusCode).toBe(409);
+    expect(github.posted).toHaveLength(1);
+  });
+
+  it('keeps a posted draft as it was sent: no edits, state changes or deletion', async () => {
+    const { session, app, addDraft, preview, postPreview, drafts } = await openSession();
+    const draft = (await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' })).json<DraftView>();
+    await postPreview(await preview());
+    const url = `/api/sessions/${session.id}/drafts/${draft.id}`;
+
+    for (const payload of [{ body: 'Changed' }, { state: 'accepted' }]) {
+      const res = await app.inject({ method: 'PATCH', url, payload });
+      expect(res.statusCode).toBe(409);
+      expect(res.json<{ error: string }>().error).toBe('This draft was posted');
+    }
+    expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(409);
+    expect(outcome(await drafts())).toEqual([
+      { body: 'Hm', state: 'posted', githubCommentId: '2000' },
+    ]);
+  });
+
+  it('marks a draft posted even when it was changed while the review was posting', async () => {
+    const { session, addAgentDraft, preview, postPreview, drafts } = await openSession();
+    const draft = addAgentDraft({ file: 'src/long.txt', line: 2, body: 'Inconsistent casing' });
+    const posting = github.postResult;
+    github.postResult = (n, review) => {
+      // the user undoes the accept while the post is with GitHub
+      const db = openDb(home);
+      setDraftState(db, session.id, draft.id, 'suggested');
+      db.close();
+      return posting(n, review);
+    };
+
+    await postPreview(await preview());
+
+    expect(outcome(await drafts())).toEqual([
+      { body: 'Inconsistent casing', state: 'posted', githubCommentId: '2000' },
+    ]);
+  });
+
+  it('keeps a comment id beyond JavaScript numbers exactly', async () => {
+    const { addDraft, preview, postPreview, drafts } = await openSession();
+    await addDraft({ file: 'src/long.txt', line: 2, body: 'Hm' });
+    const huge = '9007199254740993'; // 2^53 + 1
+    github.postResult = () => ({ id: '1', url: 'https://github.com/x', comments: [{ id: huge }] });
+
+    await postPreview(await preview());
+
+    expect((await drafts())[0]?.githubCommentId).toBe(huge);
   });
 });

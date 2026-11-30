@@ -17,7 +17,7 @@ Domain terms used across review-boss, server and web. Use these names in code, t
 - **Agent runner**: the backend that runs agents: `cli` (`claude -p`, ADR 0001) or `hc` (herdr-core terminal, ADR 0002).
 - **One-shot run** (`server/agents/runOnce.ts`): an agent a request waits on (consolidation, explain, expand). Not an agent run: no row, no card. It is cancelled when the client goes away, the session is closed or the server stops.
 - **Finding**: one issue a reviewer reported, with a severity (blocker, major, minor, nit). Each finding becomes a suggested draft.
-- **Draft**: a candidate review comment. Origin `user` or `agent`; state `suggested`, `accepted` or `discarded`. Stale when its anchor isn't the current head.
+- **Draft**: a candidate review comment. Origin `user` or `agent`; state `suggested`, `accepted`, `discarded` or `posted`. A `posted` draft went out in a posted review: it keeps the GitHub comment ID it became (none if it went in the review summary) and is never sent again or changed. Stale when its anchor isn't the current head.
 - **Current draft**: the draft being looked at, shown in the diagram, the queue and the code at once.
 - **Review focus** (`web/reviewFocus.tsx`): where the user is in the review: the current draft and the code showing it (open file or node, revealed line, full-screen code view). Moving through the drafts follows the queue order; a decision moves on to the next undecided suggestion. Not a reviewer's focus (what a reviewer looks for).
 - **Code file view** (`CodeFileView`, `web/CodeFileView.tsx`): one open file in the code pane: a changed file as a diff, any other read-only. It loads the file, holds the selected lines and their comment form, and in the code view sets the draft margin beside its editor.

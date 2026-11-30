@@ -73,6 +73,7 @@ describe('drafts', () => {
       anchoredSha: session.headSha,
       onDiff: true,
       stale: false,
+      githubCommentId: null,
     };
     expect(res.json()).toEqual(draft);
     expect(await listDrafts()).toEqual([draft]);

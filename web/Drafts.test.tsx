@@ -86,6 +86,7 @@ const draft = (over: Partial<Draft>): Draft => ({
   anchoredSha: 'h'.repeat(40),
   onDiff: true,
   stale: false,
+  githubCommentId: null,
   ...over,
 });
 
@@ -201,6 +202,35 @@ describe('draft comments', () => {
     );
     expect(item.textContent).toContain('other.ts:40');
     expect(item.textContent).toContain('off-diff');
+  });
+
+  it('lists posted drafts apart, as posted, with nothing left to do on them (#20)', async () => {
+    stubApi([
+      draft({ id: 1, body: 'still to post' }),
+      draft({ id: 2, body: 'went out', state: 'posted', githubCommentId: '2000' }),
+      // rebased since: it still reads as posted, not as a draft that won't be posted
+      draft({ id: 3, line: 2, endLine: 2, body: 'went out too', state: 'posted', stale: true }),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const posted = await screen.findByRole<HTMLDetailsElement>('group', { name: 'Posted (2)' });
+    const cards = within(posted).getAllByRole('listitem');
+    expect(cards.map((c) => c.textContent)).toEqual([
+      expect.stringContaining('went out'),
+      expect.stringContaining('went out too'),
+    ]);
+    for (const c of cards) {
+      expect(c.textContent).toContain('posted');
+      expect(c.textContent).not.toMatch(/won’t be/);
+      expect(
+        within(c).queryAllByRole('button', { name: /Edit|Delete|Accept|Discard|Undo/ }),
+      ).toEqual([]);
+    }
+    expect(
+      within(queue())
+        .getAllByRole('listitem')
+        .map((c) => c.textContent),
+    ).toEqual([expect.stringContaining('still to post')]);
   });
 
   it('shows the open file’s drafts as editor decorations', async () => {

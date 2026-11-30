@@ -60,7 +60,7 @@ export function ReviewPreviewForm({
       aria-label="Review preview"
       onSubmit={(e) => {
         e.preventDefault();
-        void post({ event, body, comments, another });
+        void post({ event, body, comments, summaryDraftIds: preview.summaryDraftIds, another });
       }}
     >
       <h2>Review preview</h2>
@@ -105,6 +105,7 @@ function usePosting(sessionId: number, onPosted: (review: PostedReview) => void)
     event: ReviewEvent;
     body: string;
     comments: PreviewComment[];
+    summaryDraftIds: number[];
     another: boolean;
   }) {
     setPosting(true);

@@ -78,6 +78,7 @@ const draft = (over: Partial<Draft>): Draft => ({
   anchoredSha: 'h'.repeat(40),
   onDiff: true,
   stale: false,
+  githubCommentId: null,
   ...over,
 });
 

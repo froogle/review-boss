@@ -7,6 +7,7 @@ import { type Draft, listDrafts } from '../drafts';
 import { GhPostError } from '../github';
 import {
   buildPreviewFromDrafts,
+  DraftsChanged,
   isOwnPr,
   listPostedReviews,
   postReview,
@@ -95,7 +96,13 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
 
   app.post<{
     Params: { id: number };
-    Body: { event: ReviewEvent; body: string; comments: PreviewComment[]; another?: boolean };
+    Body: {
+      event: ReviewEvent;
+      body: string;
+      comments: PreviewComment[];
+      summaryDraftIds: number[];
+      another?: boolean;
+    };
   }>(
     '/api/sessions/:id/posted-reviews',
     {
@@ -109,6 +116,8 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
             event: { enum: REVIEW_EVENTS },
             body: { type: 'string' },
             another: { type: 'boolean' }, // required once a review was posted for the session
+            // The drafts the preview put in the summary; each comment names its own (#20).
+            summaryDraftIds: { type: 'array', items: { type: 'integer' }, default: [] },
             comments: {
               type: 'array',
               items: {
@@ -119,6 +128,7 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
                   line: { type: 'integer', minimum: 1 },
                   endLine: { type: 'integer', minimum: 1 },
                   body: { type: 'string', minLength: 1 },
+                  draftIds: { type: 'array', items: { type: 'integer' }, default: [] },
                 },
               },
             },
@@ -140,6 +150,7 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       try {
         return await postReview(postingDeps, session, review);
       } catch (e) {
+        if (e instanceof DraftsChanged) return reply.code(409).send({ error: e.message });
         if (e instanceof GhPostError)
           return reply.code(502).send({ error: `GitHub rejected the review: ${e.message}` });
         throw e;

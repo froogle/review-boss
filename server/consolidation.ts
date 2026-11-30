@@ -120,7 +120,12 @@ export function applyConsolidation(drafts: Draft[], result: ConsolidationResult)
     const [first] = named;
     if (!first) continue;
     for (const d of named) used.add(d.id);
-    items.push({ ...draftItem(first), body: c.body, suggestion: c.suggestion ?? null });
+    items.push({
+      ...draftItem(first),
+      draftIds: named.map((d) => d.id),
+      body: c.body,
+      suggestion: c.suggestion ?? null,
+    });
   }
   for (const d of drafts) if (!used.has(d.id)) items.push(draftItem(d));
   return items;

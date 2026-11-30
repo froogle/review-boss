@@ -16,6 +16,8 @@ import type { Session } from '../session';
 import { getSession, hasSession } from '../sessions';
 import { idParam, type RouteContext, sessionRange } from './context';
 
+const POSTED = 'This draft was posted'; // a posted draft keeps what was sent (#20)
+
 // The draft queue (spec §9): suggested drafts from agents and the user's own comments.
 export function registerDraftRoutes(app: FastifyInstance, ctx: RouteContext): void {
   const { db, exec, agentRuns } = ctx;
@@ -119,6 +121,7 @@ export function registerDraftRoutes(app: FastifyInstance, ctx: RouteContext): vo
     async (req, reply) => {
       const { id, draftId } = req.params;
       let draft = getDraft(db, id, draftId);
+      if (draft?.state === 'posted') return reply.code(409).send({ error: POSTED });
       if (draft?.origin === 'user' && req.body.state === 'suggested')
         return reply.code(400).send({ error: 'Your own drafts are not suggestions' });
       if (draft && req.body.body !== undefined)
@@ -133,6 +136,8 @@ export function registerDraftRoutes(app: FastifyInstance, ctx: RouteContext): vo
     '/api/sessions/:id/drafts/:draftId',
     { schema: draftParams },
     async (req, reply) => {
+      if (getDraft(db, req.params.id, req.params.draftId)?.state === 'posted')
+        return reply.code(409).send({ error: POSTED });
       if (!deleteDraft(db, req.params.id, req.params.draftId))
         return reply.code(404).send({ error: 'No such draft' });
       return reply.code(204).send();

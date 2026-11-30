@@ -7,8 +7,9 @@ import { ReviewBody, splitTitle, SuggestedFix } from './ReviewCard';
 import { useReviewFocus } from './reviewFocus';
 import { Spinner } from './Spinner';
 
-// A draft's body and fix plus its actions: edit, accept/discard (agent drafts) or delete (yours).
-// Shared by the queue and the agent detail view; the card around it shows the title and location.
+// A draft's body and fix plus its actions: edit, accept/discard (agent drafts) or delete (yours);
+// none once it is posted (#20). Shared by the queue and the agent detail view; the card around it
+// shows the title and location.
 export function DraftControls({ draft, drafts }: { draft: Draft; drafts: DraftsApi }): JSX.Element {
   const [editing, setEditing] = useState<string | null>(null);
   const setState = useReviewFocus()?.decide ?? drafts.setState;
@@ -25,12 +26,18 @@ export function DraftControls({ draft, drafts }: { draft: Draft; drafts: DraftsA
       />
     );
   }
-  return (
+  const content = (
     <>
       <ReviewBody text={splitTitle(draft.body).rest} />
       {draft.suggestedFix !== null && draft.suggestedFix !== '' && (
         <SuggestedFix fix={draft.suggestedFix} file={draft.file} />
       )}
+    </>
+  );
+  if (draft.state === 'posted') return content;
+  return (
+    <>
+      {content}
       <div className="review-card-actions">
         {draft.state === 'suggested' && (
           <ActionButton

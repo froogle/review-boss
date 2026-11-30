@@ -2,7 +2,6 @@ import type { FastifyInstance } from 'fastify';
 
 import { listDrafts } from '../drafts';
 import { findRepo } from '../github';
-import { listPostedReviews } from '../posting';
 import { BadPrRef, parsePrRef } from '../prSessions';
 import { RebaseConflict } from '../rebase';
 import { getSession, listOpenSessions } from '../sessions';
@@ -51,21 +50,20 @@ export function registerSessionRoutes(app: FastifyInstance, ctx: RouteContext): 
     },
   );
 
-  // What closing would lose, for the confirm (#39): accepted drafts not yet sent (a PR session
-  // with no posted review; a local session always, since exports aren't recorded) and the
-  // agents that would be cancelled.
+  // What closing would lose, for the confirm (#39): accepted drafts not yet sent (posted ones are
+  // 'posted', #20; stale ones count too; a local session's exports aren't recorded) and the agents
+  // that would be cancelled.
   app.get<{ Params: { id: number } }>(
     '/api/sessions/:id/close-check',
     { schema: idParam },
     async (req, reply) => {
       const session = await getSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such session' });
-      const sent = session.kind === 'pr' && listPostedReviews(db, session.id).length > 0;
       const accepted = listDrafts(db, session.id).filter((d) => d.state === 'accepted').length;
       const running = agentRuns
         .latest(session.id)
         .filter((r) => r.status === 'queued' || r.status === 'working');
-      return { unsentDrafts: sent ? 0 : accepted, runningAgents: running.map((r) => r.name) };
+      return { unsentDrafts: accepted, runningAgents: running.map((r) => r.name) };
     },
   );
 

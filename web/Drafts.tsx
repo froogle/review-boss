@@ -44,12 +44,12 @@ export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefin
 }
 
 // Undecided suggestions first (blockers first), then your own drafts; decided suggestions are
-// folded away under "Decided (N)" (#41). The current draft (spec §9 selection sync) is
+// folded away under "Decided (N)" (#41), and drafts already posted under "Posted (N)" (#20). The current draft (spec §9 selection sync) is
 // highlighted and scrolled into view whenever it changes.
 export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
-  const { undecided, yours, decided } = queueOrder(drafts.drafts);
+  const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
   const posting = postableCount(drafts.drafts);
   const words = useSessionWords();
   const panel = useRef<HTMLElement>(null);
@@ -101,6 +101,18 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
           <summary>Decided ({decided.length})</summary>
           <ul aria-label="Decided drafts" className="rows review-cards">
             {decided.map(card)}
+          </ul>
+        </details>
+      )}
+      {posted.length > 0 && (
+        <details
+          className="decided-drafts"
+          aria-label={`Posted (${posted.length})`}
+          open={posted.some((d) => d.id === current) || undefined}
+        >
+          <summary>Posted ({posted.length})</summary>
+          <ul aria-label="Posted drafts" className="rows review-cards">
+            {posted.map(card)}
           </ul>
         </details>
       )}
@@ -171,7 +183,7 @@ export function DraftCard({
         <>
           <ReviewCardHead badge={badge} title={title} state={d.state} after={chevron} />
           <DraftMeta draft={d} inCodeView={inCodeView} />
-          {d.stale && (
+          {d.stale && d.state !== 'posted' && (
             <p role="status">
               Lines changed in {words.newWork}, so this draft won’t be {words.published}. Comment on
               the new lines instead.

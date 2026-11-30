@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createCliRunner } from './agents/cliRunner';
 import { buildApp } from './app';
+import { openDb } from './db';
+import { addDraft as insertDraft } from './drafts';
 import { type Exec, exec as realExec } from './exec';
+import type { ReviewPreview } from './posting';
 import type { AgentRun } from './review/storedRuns';
 import type { Session } from './session';
 import { fakeClaude, loadTranscript } from './testing/fakeClaude';
@@ -129,18 +132,56 @@ describe('GET /api/sessions/:id/close-check', () => {
     await app.close();
   });
 
-  it('reports no unsent drafts once a review was posted', async () => {
+  // Posts the session's review as previewed (#20: its drafts become posted).
+  const postPreview = async (app: App, id: number) => {
+    const preview = (
+      await app.inject({ method: 'GET', url: `/api/sessions/${id}/post-preview` })
+    ).json<ReviewPreview>();
+    return app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/posted-reviews`,
+      payload: {
+        event: 'COMMENT',
+        body: 'Thanks',
+        comments: preview.comments,
+        summaryDraftIds: preview.summaryDraftIds,
+        another: true,
+      },
+    });
+  };
+
+  it('reports no unsent drafts once their review was posted', async () => {
     const { app } = await setup();
     const session = await createSessionAndWait(app, fixture.path, 7);
     await addDraft(app, session.id, 1);
-    const posted = await app.inject({
-      method: 'POST',
-      url: `/api/sessions/${session.id}/posted-reviews`,
-      payload: { event: 'COMMENT', body: 'Thanks', comments: [] },
-    });
-    expect(posted.statusCode).toBe(200);
+    expect((await postPreview(app, session.id)).statusCode).toBe(200);
 
     expect(await check(app, session.id)).toEqual({ unsentDrafts: 0, runningAgents: [] });
+    await app.close();
+  });
+
+  it('still counts drafts accepted after a post, stale ones included', async () => {
+    const { app } = await setup();
+    const session = await createSessionAndWait(app, fixture.path, 7);
+    await postPreview(app, session.id); // an earlier review, with nothing in it
+    await addDraft(app, session.id, 1);
+    const db = openDb(home);
+    insertDraft(db, {
+      sessionId: session.id,
+      origin: 'user',
+      agentRunId: null,
+      state: 'accepted',
+      file: 'feature.ts',
+      line: 1,
+      endLine: 1,
+      body: 'On an older head',
+      suggestedFix: null,
+      anchoredSha: 'an-older-head', // stale
+      onDiff: true,
+    });
+    db.close();
+
+    expect(await check(app, session.id)).toEqual({ unsentDrafts: 2, runningAgents: [] });
     await app.close();
   });
 

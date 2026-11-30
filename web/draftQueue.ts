@@ -93,13 +93,17 @@ function byRank(a: Draft, b: Draft): number {
 }
 
 // The queue's order (#41): suggestions still to decide (blockers first), then your own drafts,
-// then decided suggestions.
-export function queueOrder(drafts: Draft[]): Record<'undecided' | 'yours' | 'decided', Draft[]> {
+// then decided suggestions; drafts already posted are apart from all of them (#20).
+export function queueOrder(
+  drafts: Draft[],
+): Record<'undecided' | 'yours' | 'decided' | 'posted', Draft[]> {
   const sorted = drafts.toSorted(byRank);
+  const unposted = sorted.filter((d) => d.state !== 'posted');
   return {
-    undecided: sorted.filter((d) => d.origin === 'agent' && d.state === 'suggested'),
-    yours: sorted.filter((d) => d.origin === 'user'),
-    decided: sorted.filter(isDecided),
+    undecided: unposted.filter((d) => d.origin === 'agent' && d.state === 'suggested'),
+    yours: unposted.filter((d) => d.origin === 'user'),
+    decided: unposted.filter(isDecided),
+    posted: sorted.filter((d) => d.state === 'posted'),
   };
 }
 

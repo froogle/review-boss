@@ -3,7 +3,8 @@ import type { Hunk } from './diff';
 
 // One entry in the draft comment queue (spec §9). Lines are head-side line numbers at
 // `anchoredSha`. Only `accepted` drafts get posted; `onDiff` decides inline comment vs
-// a `path:line` entry in the review summary.
+// a `path:line` entry in the review summary. Once its review is posted a draft is `posted` (#20):
+// it is never sent again or changed.
 export interface Draft {
   id: number;
   sessionId: number;
@@ -12,7 +13,7 @@ export interface Draft {
   findingId: number | null; // the agent finding it came from, for agent drafts
   severity: 'blocker' | 'major' | 'minor' | 'nit' | null; // that finding's severity; null for your drafts
   agentKey: string | null; // the agent whose run made it, for agent drafts
-  state: 'suggested' | 'accepted' | 'discarded';
+  state: 'suggested' | 'accepted' | 'discarded' | 'posted';
   file: string;
   line: number;
   endLine: number;
@@ -22,12 +23,18 @@ export interface Draft {
   onDiff: boolean;
   // Anchored at an older head than the session's: a rebase couldn't find its lines (#18). Not posted.
   stale: boolean;
+  // The GitHub comment a posted draft became (its 64-bit id, as text); null when unposted or when
+  // it went in the review summary.
+  githubCommentId: string | null;
 }
 
 // A draft as the API sends it, with the name of the agent that suggested it.
 export type DraftView = Draft & { agentName: string | null };
 
-export type NewDraft = Omit<Draft, 'id' | 'findingId' | 'severity' | 'agentKey' | 'stale'> & {
+export type NewDraft = Omit<
+  Draft,
+  'id' | 'findingId' | 'severity' | 'agentKey' | 'stale' | 'githubCommentId'
+> & {
   findingId?: number | null;
 };
 
@@ -40,6 +47,7 @@ const SELECT = `SELECT drafts.id, drafts.session_id AS sessionId, drafts.origin,
   drafts.finding_id AS findingId, findings.severity, agent_runs.agent_key AS agentKey, drafts.state, drafts.file,
   drafts.line, drafts.end_line AS endLine, drafts.body, drafts.suggested_fix AS suggestedFix,
   drafts.anchored_sha AS anchoredSha, drafts.on_diff AS onDiff,
+  CAST(drafts.github_comment_id AS TEXT) AS githubCommentId,
   drafts.anchored_sha != (SELECT head_sha FROM sessions WHERE sessions.id = drafts.session_id) AS stale
   FROM drafts LEFT JOIN agent_runs ON agent_runs.id = drafts.agent_run_id
   LEFT JOIN findings ON findings.id = drafts.finding_id`;
@@ -102,6 +110,21 @@ export function deleteDraft(db: Db, sessionId: number, id: number): boolean {
   return (
     db.prepare(`DELETE FROM drafts WHERE session_id = ? AND id = ?`).run(sessionId, id).changes > 0
   );
+}
+
+// Marks the drafts a posted review carried as `posted`, each with the GitHub comment it became
+// (null: it went in the summary). Whatever their state now: a draft changed while the review was
+// posting still went out (#20).
+export function markPosted(
+  db: Db,
+  sessionId: number,
+  sent: { id: number; githubCommentId: string | null }[],
+): void {
+  const mark = db.prepare(
+    `UPDATE drafts SET state = 'posted', github_comment_id = ?
+     WHERE session_id = ? AND id = ? AND state <> 'posted'`,
+  );
+  for (const d of sent) mark.run(d.githubCommentId, sessionId, d.id);
 }
 
 export function setDraftState(
