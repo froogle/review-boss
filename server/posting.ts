@@ -24,8 +24,6 @@ export interface ReviewPreview {
   ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve
 }
 
-export const OWN_PR_APPROVE = "GitHub doesn't allow approving your own PR";
-
 export interface PostedReview {
   id: number;
   sessionId: number;

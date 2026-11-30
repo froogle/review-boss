@@ -459,6 +459,14 @@ describe('posting a review', () => {
     expect(github.posted).toEqual([]);
   });
 
+  it('knows your own PR whatever the case of the login', async () => {
+    const { preview, post } = await openSession();
+    github.viewerLogin = 'OctoCat'; // the PR's author is 'octocat'
+
+    expect((await preview()).ownPr).toBe(true);
+    expect((await post({ event: 'APPROVE', body: 'LGTM', comments: [] })).statusCode).toBe(422);
+  });
+
   it("approves someone else's PR", async () => {
     const { post } = await openSession();
 

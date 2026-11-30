@@ -228,6 +228,23 @@ describe('ghGitHub', () => {
     );
   });
 
+  it('shows an errors[] entry without a message as its JSON', async () => {
+    const entry = { resource: 'PullRequestReview', field: 'event', code: 'invalid' };
+    const { exec } = stubExec(() =>
+      Object.assign(new Error('exit 1'), {
+        stdout: JSON.stringify({ message: 'Validation Failed', errors: [entry] }),
+        stderr: 'gh: Validation Failed (HTTP 422)\n',
+      }),
+    );
+    const post = ghGitHub(exec, join(tmp, 'json-entry')).postReview(repo(), 7, {
+      commit_id: 'h',
+      event: 'COMMENT',
+      body: '',
+      comments: [],
+    });
+    await expect(post).rejects.toThrow(`Validation Failed: ${JSON.stringify(entry)}`);
+  });
+
   it("learns the viewer's login from gh api user", async () => {
     const { exec, calls } = stubExec(() => ({ login: 'me', id: 1 }));
     expect(await ghGitHub(exec, tmp).viewer(repo())).toBe('me');

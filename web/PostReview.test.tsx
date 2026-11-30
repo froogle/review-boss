@@ -149,6 +149,11 @@ describe('PostReview', () => {
     expect(approve.disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>('Request changes').disabled).toBe(false);
     expect(screen.getByText("GitHub doesn't allow approving your own PR")).toBeTruthy();
+    // The reason is tied to the option, so a screen reader gives it with the disabled Approve.
+    const describedBy = approve.getAttribute('aria-describedby') ?? '';
+    expect(document.querySelector(`#${CSS.escape(describedBy)}`)?.textContent).toBe(
+      "GitHub doesn't allow approving your own PR",
+    );
   });
 
   it("offers Approve on someone else's PR without the explanation", async () => {

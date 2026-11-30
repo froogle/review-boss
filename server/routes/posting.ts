@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
+import { OWN_PR_APPROVE } from '../../shared/review';
 import { AgentRunError, runOnce } from '../agents/runOnce';
 import { applyConsolidation, buildConsolidationPrompt, consolidationSpec } from '../consolidation';
 import { type Draft, listDrafts } from '../drafts';
@@ -8,7 +9,6 @@ import {
   buildPreviewFromDrafts,
   isOwnPr,
   listPostedReviews,
-  OWN_PR_APPROVE,
   postReview,
   type PreviewComment,
   previewContext,

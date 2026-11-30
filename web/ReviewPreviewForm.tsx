@@ -1,6 +1,7 @@
-import { type JSX, type ReactNode, useState } from 'react';
+import { type JSX, type ReactNode, useId, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
+import { OWN_PR_APPROVE } from '../shared/review';
 import {
   type PostedReview,
   postJson,
@@ -225,6 +226,8 @@ function ReviewType({
   ownPr: boolean;
   onChange: (event: ReviewEvent) => void;
 }) {
+  const ownPrReason = useId();
+  const refused = (ev: ReviewEvent) => ownPr && ev === 'APPROVE';
   return (
     <fieldset className="row" disabled={disabled}>
       <legend>Review type</legend>
@@ -235,13 +238,18 @@ function ReviewType({
             name="event"
             value={ev.value}
             checked={event === ev.value}
-            disabled={ownPr && ev.value === 'APPROVE'}
+            disabled={refused(ev.value)}
+            aria-describedby={refused(ev.value) ? ownPrReason : undefined}
             onChange={() => onChange(ev.value)}
           />{' '}
           {ev.label}
         </label>
       ))}
-      {ownPr && <span className="muted">GitHub doesn't allow approving your own PR</span>}
+      {ownPr && (
+        <span id={ownPrReason} className="muted">
+          {OWN_PR_APPROVE}
+        </span>
+      )}
     </fieldset>
   );
 }
