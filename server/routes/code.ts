@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 
-import { errorMessage } from '../../shared/errors';
 import { runOnce } from '../agents/runOnce';
 import { getFileDiff, isSafeRepoPath, listChangedFiles, readHeadFile } from '../diff';
 import { buildExplainPrompt, cachedExplanation, explainSpec, saveExplanation } from '../explain';
@@ -19,6 +18,7 @@ import {
   requestSignal,
   type RouteContext,
   sessionRange,
+  streamAgentReply,
 } from './context';
 
 // The code under review (spec §8): changed files, diffs, files at the head, existing GitHub review
@@ -157,22 +157,12 @@ export function registerCodeRoutes(app: FastifyInstance, ctx: RouteContext): voi
           .send(`${JSON.stringify({ explanation: cached, cached: true })}\n`);
 
       const prompt = await buildExplainPrompt({ db, exec, github }, session, sel, content);
-      reply.hijack();
-      const res = reply.raw;
-      res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
-      const send = (o: object) => res.write(`${JSON.stringify(o)}\n`);
-      try {
-        send({ step: 'waiting' });
+      await streamAgentReply(reply, async (onStatus) => {
         const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
-        const onStatus = (step: 'queued' | 'working') => send({ step });
         const { explanation } = await runOnce(runner, explainSpec(), input, { signal, onStatus });
         saveExplanation(db, session, sel, explanation, now());
-        send({ explanation, cached: false });
-      } catch (e) {
-        send({ error: errorMessage(e) });
-      } finally {
-        res.end();
-      }
+        return { explanation, cached: false };
+      });
     },
   );
 }

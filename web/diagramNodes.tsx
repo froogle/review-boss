@@ -28,6 +28,7 @@ type NodeData = DiagramNode & {
   findings?: NodeFindings<Finding> | undefined;
   onOpen?: (node: DiagramNode) => void;
   onExpand?: ((node: DiagramNode) => void) | undefined;
+  onChat?: ((node: DiagramNode) => void) | undefined;
 };
 export type ComponentNodeType = Node<NodeData & Record<string, unknown>, 'component'>;
 export type LaneNodeType = Node<Lane & { first: boolean } & Record<string, unknown>, 'lane'>;
@@ -291,6 +292,16 @@ function ComponentNode({ data }: NodeProps<ComponentNodeType>): JSX.Element {
           onClick={() => data.onExpand?.(node)}
         >
           {data.expanding ? <Spinner /> : '+'}
+        </button>
+      )}
+      {data.onChat && (
+        <button
+          className="diagram-chat nopan nodrag"
+          aria-label={`Chat about ${data.label}`}
+          title="Ask Claude about this component"
+          onClick={() => data.onChat?.(node)}
+        >
+          💬
         </button>
       )}
       <Handles handles={HANDLES.slice(3)} card />

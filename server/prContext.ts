@@ -11,7 +11,7 @@ const MAX_DIFF_CHARS = 20_000;
 
 export interface PrContext {
   description: string; // '(empty)', or why there is none
-  diff: string; // base..head of the paths, capped; '' when they are unchanged
+  diff: string; // base..head of the paths, capped; '' when they are unchanged or none are given
 }
 
 export async function prContext(
@@ -31,11 +31,15 @@ export async function prContext(
       // The agent still works without the description.
     }
 
-  let diff = (
-    await exec('git', ['diff', '-M', session.baseSha, session.headSha, '--', ...paths], {
-      cwd: session.repo,
-    })
-  ).stdout;
+  // No paths is no diff: `git diff base head --` alone would be the whole PR.
+  let diff =
+    paths.length === 0
+      ? ''
+      : (
+          await exec('git', ['diff', '-M', session.baseSha, session.headSha, '--', ...paths], {
+            cwd: session.repo,
+          })
+        ).stdout;
   if (diff.length > MAX_DIFF_CHARS) diff = `${diff.slice(0, MAX_DIFF_CHARS)}\n... (diff truncated)`;
   return { description, diff };
 }

@@ -5,6 +5,7 @@ export type { ChangedFile, FileDiff, HeadFile } from '../server/diff';
 export type { DraftView as Draft, FollowUpThread } from '../server/drafts';
 export type { PrSummary } from '../server/github';
 export type { LocalBases } from '../server/localSessions';
+export type { ChatTurn } from '../server/nodeChat';
 export type {
   PostedReview,
   PreviewComment,
@@ -60,7 +61,7 @@ export function parseApiJson<T>(text: string): T {
 /* eslint-enable @typescript-eslint/no-unnecessary-type-parameters, @typescript-eslint/no-unsafe-type-assertion -- end of parseApiJson */
 
 // Every API call goes through here: a non-ok response throws an ApiError.
-export async function request(url: string, init?: RequestInit): Promise<Response> {
+async function request(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init);
   if (!res.ok) {
     // A body that is missing or not JSON reads as {}.
@@ -74,6 +75,46 @@ export async function request(url: string, init?: RequestInit): Promise<Response
     throw new ApiError(res.status, data);
   }
   return res;
+}
+
+// A step of a request an agent answers, as its NDJSON reply reports it.
+export type AgentStep = 'waiting' | 'queued' | 'working';
+
+// POSTs `body` to a route an agent answers (Explain, node chat) and reads its NDJSON reply:
+// `{step}` lines go to `onStep`, up to the line holding `field`, whose text is returned, or
+// `{error}`, which is thrown.
+export async function streamAnswer(
+  url: string,
+  body: unknown,
+  field: string,
+  { signal, onStep }: { signal: AbortSignal; onStep: (step: AgentStep) => void },
+): Promise<string> {
+  const res = await request(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+  if (!res.body) throw new Error('The server sent no response');
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (value) buffer += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buffer.indexOf('\n')) >= 0) {
+      const msg = parseApiJson<{ step?: AgentStep; error?: string; [key: string]: unknown }>(
+        buffer.slice(0, nl),
+      );
+      buffer = buffer.slice(nl + 1);
+      if (msg.error !== undefined) throw new Error(msg.error);
+      const answer = msg[field];
+      if (typeof answer === 'string') return answer;
+      if (msg.step !== undefined) onStep(msg.step);
+    }
+    if (done) throw new Error('The server ended the response without an answer');
+  }
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {

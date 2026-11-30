@@ -308,6 +308,19 @@ const migrations: string[] = [
             duplicate_of_draft_id, duplicate_of_thread_id FROM drafts_old;
    DROP TABLE drafts_old;
    CREATE INDEX drafts_by_session ON drafts (session_id);`,
+  // #42: node chat, one thread per (session, diagram node id); each turn keeps the head it ran
+  // against. Deleted with the session.
+  `CREATE TABLE node_chats (
+     id INTEGER PRIMARY KEY,
+     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+     node_id TEXT NOT NULL,
+     seq INTEGER NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+     text TEXT NOT NULL,
+     head_sha TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     UNIQUE (session_id, node_id, seq)
+   )`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

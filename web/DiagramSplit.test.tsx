@@ -109,6 +109,7 @@ function stubApi() {
         graph,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
+    if (url === '/api/sessions/1/diagram/chat/app') return Response.json({ turns: [] });
     if (url.startsWith('/api/sessions/1/diff?path=')) {
       const path = decodeURIComponent(url.split('=', 2)[1] ?? '');
       return Response.json({
@@ -366,5 +367,38 @@ describe('expanding a node (spec §7)', () => {
     expect(
       screen.getByRole<HTMLButtonElement>('button', { name: 'Expand neighbours of Util' }).disabled,
     ).toBe(false);
+  });
+});
+
+describe('chatting about a node (#42)', () => {
+  it("💬 opens the node's code with the Chat tab selected, beside its file tabs", async () => {
+    await showDiagram();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about App routes' }));
+
+    const pane = codePane();
+    expect(pane.getAttribute('aria-label')).toBe('Code of App routes');
+    const tabs = within(pane).getAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['src/app.ts', 'src/routes.ts', 'Chat']);
+    expect(within(pane).getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(await within(pane).findByRole('textbox', { name: 'Ask about App routes' })).toBeTruthy();
+    expect(within(pane).queryByTestId('diff-editor')).toBeNull();
+
+    await userEvent.click(within(pane).getByRole('tab', { name: 'src/routes.ts' }));
+    expect((await within(pane).findByTestId('diff-editor')).dataset['path']).toBe('src/routes.ts');
+    expect(within(pane).queryByRole('textbox', { name: 'Ask about App routes' })).toBeNull();
+
+    await userEvent.click(within(pane).getByRole('tab', { name: 'Chat' }));
+    expect(await within(pane).findByRole('textbox', { name: 'Ask about App routes' })).toBeTruthy();
+  });
+
+  it('clicking the node itself still opens its code, without a Chat tab', async () => {
+    await showDiagram();
+    await openNode('App routes');
+    const pane = codePane();
+    expect(within(pane).queryByRole('tab', { name: 'Chat' })).toBeNull();
+    expect((await within(pane).findByTestId('diff-editor')).dataset['path']).toBe('src/app.ts');
   });
 });

@@ -71,6 +71,14 @@ const missing: [Method, string, object | undefined, number, string][] = [
     404,
     'No such open session or diagram node',
   ],
+  ['GET', '/api/sessions/99/diagram/chat/n1', undefined, 404, 'No such session'],
+  [
+    'POST',
+    '/api/sessions/99/diagram/chat',
+    { nodeId: 'n1', message: 'Why?' },
+    404,
+    'No such open session',
+  ],
   ['GET', '/api/sessions/99/export', undefined, 404, 'No such local session'],
   ['POST', '/api/sessions/99/refresh-snapshot', undefined, 404, 'No such open local session'],
   [

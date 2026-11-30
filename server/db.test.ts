@@ -115,7 +115,10 @@ const REVIEW_COMMENTS_BEFORE_THREADS = `
 
 // How many migrations came after a ticket's: rewinding user_version by it re-runs that ticket's
 // migration and every later one (each later one needs its table as it was, too).
-const AFTER_22 = 2; // #23: review_comments thread columns, then the drafts follow-up columns
+const AFTER_22 = 3; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats
+const AFTER_23 = 1; // #42: node_chats
+// Rewinding past #42 re-creates node_chats, so it goes first.
+const BEFORE_NODE_CHATS = 'DROP TABLE node_chats;';
 
 // Comment and thread ids beyond 2^53 compared as text, so no precision is lost on the way.
 const draftRows = (d: Db) =>
@@ -139,7 +142,7 @@ describe('migrations', () => {
   it("keeps every draft and its columns when drafts gain the 'suppressed' state (#22)", () => {
     const db = openDb(home);
     const version = Number(db.pragma('user_version', { simple: true }));
-    db.exec(DRAFTS_BEFORE_SUPPRESSED + REVIEW_COMMENTS_BEFORE_THREADS);
+    db.exec(DRAFTS_BEFORE_SUPPRESSED + REVIEW_COMMENTS_BEFORE_THREADS + BEFORE_NODE_CHATS);
     db.pragma(`user_version = ${version - 1 - AFTER_22}`);
     db.exec(`${SEED}
       INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
@@ -194,7 +197,7 @@ describe('migrations', () => {
   it("keeps every draft and its columns when drafts gain the 'posted' state (#20)", () => {
     const db = openDb(home);
     const version = Number(db.pragma('user_version', { simple: true }));
-    db.exec(DRAFTS_BEFORE_POSTED + REVIEW_COMMENTS_BEFORE_THREADS);
+    db.exec(DRAFTS_BEFORE_POSTED + REVIEW_COMMENTS_BEFORE_THREADS + BEFORE_NODE_CHATS);
     // Back to before #20's migration (#22's came after it).
     db.pragma(`user_version = ${version - 2 - AFTER_22}`);
     db.exec(`
@@ -246,8 +249,8 @@ describe('migrations', () => {
   it('keeps every draft and its columns when drafts gain follow-up links (#23)', () => {
     const db = openDb(home);
     const version = Number(db.pragma('user_version', { simple: true }));
-    db.exec(DRAFTS_BEFORE_FOLLOW_UPS);
-    db.pragma(`user_version = ${version - 1}`);
+    db.exec(DRAFTS_BEFORE_FOLLOW_UPS + BEFORE_NODE_CHATS);
+    db.pragma(`user_version = ${version - 1 - AFTER_23}`);
     db.exec(`${SEED}
       INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
                           suggested_fix, anchored_sha, on_diff, finding_id, github_comment_id,
@@ -325,7 +328,7 @@ describe('migrations', () => {
   it('keeps threads fetched before #23 readable, with no node id until the next fetch', () => {
     const db = openDb(home);
     const version = Number(db.pragma('user_version', { simple: true }));
-    db.exec(DRAFTS_BEFORE_FOLLOW_UPS + REVIEW_COMMENTS_BEFORE_THREADS);
+    db.exec(DRAFTS_BEFORE_FOLLOW_UPS + REVIEW_COMMENTS_BEFORE_THREADS + BEFORE_NODE_CHATS);
     db.pragma(`user_version = ${version - AFTER_22}`);
     db.exec(`${SEED}
       INSERT INTO review_comments (session_id, github_id, in_reply_to, path, line, start_line, side,
@@ -366,5 +369,25 @@ describe('migrations', () => {
       },
     ]);
     migrated.close();
+  });
+});
+
+describe('node_chats', () => {
+  it("deletes a session's node chat turns with the session (#42)", () => {
+    const db = openDb(home);
+    db.exec(`
+      INSERT INTO repos (id, path) VALUES (1, '/dev/widgets');
+      INSERT INTO sessions (id, repo_id, pr_number, title, base_sha, head_sha, worktree_path, status, created_at)
+        VALUES (1, 1, 7, 'Add feature', 'b', 'h', '/w', 'open', '2026-11-30'),
+               (2, 1, 8, 'Other', 'b', 'h', '/w2', 'open', '2026-11-30');
+      INSERT INTO node_chats (session_id, node_id, seq, role, text, head_sha, created_at) VALUES
+        (1, 'api', 1, 'user', 'What does it do?', 'h', '2026-11-30'),
+        (1, 'api', 2, 'assistant', 'It serves.', 'h', '2026-11-30'),
+        (2, 'api', 1, 'user', 'Kept?', 'h', '2026-11-30');`);
+    db.exec('DELETE FROM sessions WHERE id = 1');
+    expect(db.prepare('SELECT session_id, text FROM node_chats').all()).toEqual([
+      { session_id: 2, text: 'Kept?' },
+    ]);
+    db.close();
   });
 });

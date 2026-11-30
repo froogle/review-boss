@@ -151,9 +151,9 @@ function SessionMain({
   focus: ReviewFocus;
 }) {
   // Changed node -> its changed files as diffs; unchanged node (or a changed node whose files
-  // don't match the diff) -> its files read-only.
+  // don't match the diff) -> its files read-only. From its 💬, on the Chat tab (#42).
   const openNode = useCallback(
-    (node: DiagramNode) => {
+    (node: DiagramNode, chat = false) => {
       const inPr = new Map((files ?? []).map((f) => [f.path, f]));
       const tabOf = (path: string): CodeTab => {
         const diff = inPr.get(path);
@@ -161,10 +161,12 @@ function SessionMain({
       };
       const changedTabs = node.files.filter((p) => inPr.has(p)).map(tabOf);
       const tabs = node.changed && changedTabs.length > 0 ? changedTabs : node.files.map(tabOf);
-      open({ title: node.label, tabs, active: tabs[0]?.path ?? '', nodeId: node.id });
+      const target = { title: node.label, tabs, active: tabs[0]?.path ?? '', nodeId: node.id };
+      open(chat ? { ...target, chat: 'selected' } : target);
     },
     [files, open],
   );
+  const chatNode = useCallback((node: DiagramNode) => openNode(node, true), [openNode]);
   // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
   const diagramDrafts = useMemo(
     () => [...drafts.drafts, ...drafts.suppressed],
@@ -176,6 +178,7 @@ function SessionMain({
         sessionId={sessionId}
         openNodeId={code?.nodeId ?? null}
         onOpenNode={openNode}
+        onChatNode={chatNode}
         drafts={diagramDrafts}
       />
       {code && (

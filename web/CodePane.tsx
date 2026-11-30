@@ -3,6 +3,7 @@ import { type JSX, useEffect, useRef, useState } from 'react';
 import type { ChangedFile, ReviewThread } from './api';
 import { CodeFileView } from './CodeFileView';
 import type { DraftsApi } from './draftQueue';
+import { NodeChat } from './NodeChat';
 import { ResizeHandle, useResizableWidth } from './resizable';
 import { type CodeView, fileTarget, useReviewFocus } from './reviewFocus';
 import { modalIsOpen } from './sessionPanels';
@@ -33,6 +34,7 @@ export function CodePane({
   if (!view) throw new Error('CodePane needs open code');
   const full = focus.full;
   const tab = view.tabs.find((t) => t.path === view.active) ?? view.tabs[0];
+  const chatNode = view.chat === 'selected' ? view.nodeId : null;
   const pane = useRef<HTMLElement | null>(null);
   const resize = useResizableWidth(pane, {
     storageKey: WIDTH_KEY,
@@ -61,8 +63,11 @@ export function CodePane({
         </span>
         <CodeTabs
           view={view}
-          selected={tab?.path}
-          onOpen={(path) => focus.open({ ...view, active: path })}
+          selected={chatNode === null ? tab?.path : undefined}
+          onOpen={(path) =>
+            focus.open({ ...view, active: path, ...(view.chat && { chat: 'open' }) })
+          }
+          onChat={() => focus.open({ ...view, chat: 'selected' })}
         />
         {threads.length > 0 && <ThreadModeSelect display={display} />}
         <PaneControls
@@ -72,21 +77,25 @@ export function CodePane({
         />
       </div>
       <div role="tabpanel" className="code-pane-body">
-        {tab ? (
-          <CodeFileView
-            key={tab.path}
-            sessionId={sessionId}
-            tab={tab}
-            threads={threads}
-            display={display}
-            drafts={drafts}
-          />
-        ) : (
-          <div className="empty-state">
-            <strong>No files</strong>
-            The Cartographer listed no files in this repo for {view.title}.
-          </div>
+        {chatNode !== null && (
+          <NodeChat key={chatNode} sessionId={sessionId} nodeId={chatNode} label={view.title} />
         )}
+        {chatNode === null &&
+          (tab ? (
+            <CodeFileView
+              key={tab.path}
+              sessionId={sessionId}
+              tab={tab}
+              threads={threads}
+              display={display}
+              drafts={drafts}
+            />
+          ) : (
+            <div className="empty-state">
+              <strong>No files</strong>
+              The Cartographer listed no files in this repo for {view.title}.
+            </div>
+          ))}
       </div>
     </section>
   );
@@ -162,15 +171,18 @@ function FileNav({ files, active }: { files: ChangedFile[]; active: string }) {
   );
 }
 
-// One tab per open file; a file the PR didn't change is read-only.
+// One tab per open file; a file the PR didn't change is read-only. Then the Chat tab, when the
+// node was opened from its 💬 (selected when `selected` is undefined).
 function CodeTabs({
   view,
   selected,
   onOpen,
+  onChat,
 }: {
   view: CodeView;
   selected: string | undefined;
   onOpen: (path: string) => void;
+  onChat: () => void;
 }) {
   return (
     <div role="tablist" aria-label="Files" className="code-tabs">
@@ -186,6 +198,17 @@ function CodeTabs({
           {t.path}
         </button>
       ))}
+      {view.chat && (
+        <button
+          role="tab"
+          aria-selected={view.chat === 'selected'}
+          className="code-tab"
+          title="Ask Claude about this component"
+          onClick={onChat}
+        >
+          Chat
+        </button>
+      )}
     </div>
   );
 }

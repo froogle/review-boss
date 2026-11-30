@@ -97,6 +97,12 @@ describe('prContext', () => {
     ]);
   });
 
+  it('gives no diff for no paths, rather than diffing the whole PR', async () => {
+    diffOut = 'diff --git a/a.ts b/a.ts\n';
+    expect((await context(session(), [])).diff).toBe('');
+    expect(gitCalls).toEqual([]);
+  });
+
   it('keeps a diff of exactly 20,000 characters whole, and cuts a longer one with a marker', async () => {
     diffOut = 'x'.repeat(20_000);
     expect((await context(session())).diff).toBe(diffOut);

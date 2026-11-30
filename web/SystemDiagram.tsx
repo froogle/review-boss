@@ -36,7 +36,8 @@ const DiagramCanvas = lazy(() =>
 
 // Main area (spec §4, §7): the Cartographer's map of this session. Follows the Cartographer's
 // run over the session's SSE stream: progress while it maps, then the stored diagram.
-// Clicking a node opens it (`onOpenNode`); each node can be expanded to pull in its neighbours.
+// Clicking a node opens it (`onOpenNode`), its 💬 opens it on the Chat tab (`onChatNode`); each
+// node can be expanded to pull in its neighbours.
 // Nodes are marked with the reviewers' findings in their files (live from the same stream),
 // minus `drafts` the user discarded or that were suppressed (#22); each finding opens its line
 // (reviewFocus.tsx).
@@ -44,11 +45,13 @@ export function SystemDiagram({
   sessionId,
   openNodeId = null,
   onOpenNode,
+  onChatNode,
   drafts = [],
 }: {
   sessionId: number;
   openNodeId?: string | null;
   onOpenNode?: (node: DiagramNode) => void;
+  onChatNode?: (node: DiagramNode) => void;
   drafts?: Draft[];
 }): JSX.Element {
   const { runs: latest } = useSessionEvents(sessionId);
@@ -89,6 +92,7 @@ export function SystemDiagram({
               expansion={expansion}
               openNodeId={openNodeId}
               onOpenNode={onOpenNode}
+              onChatNode={onChatNode}
             />
           ))}
       </div>
@@ -104,6 +108,7 @@ function DiagramView({
   expansion,
   openNodeId,
   onOpenNode,
+  onChatNode,
 }: {
   graph: Diagram;
   findings: Map<string, NodeFindings<Finding>>;
@@ -111,6 +116,7 @@ function DiagramView({
   expansion: Expansion;
   openNodeId: string | null;
   onOpenNode: ((node: DiagramNode) => void) | undefined;
+  onChatNode: ((node: DiagramNode) => void) | undefined;
 }): JSX.Element {
   return (
     <>
@@ -125,6 +131,7 @@ function DiagramView({
           openNodeId={openNodeId}
           onOpen={onOpenNode}
           onExpand={expansion.start}
+          onChat={onChatNode}
           expandingId={expansion.pending?.node.id ?? null}
         />
       </Suspense>

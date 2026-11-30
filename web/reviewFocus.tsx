@@ -13,7 +13,9 @@ export interface CodeTab {
 export interface CodeView {
   title: string;
   tabs: CodeTab[];
-  active: string; // path of the shown tab
+  active: string; // path of the shown file tab
+  // A node opened from its 💬 also has a Chat tab (#42): 'selected' shows it instead of `active`.
+  chat?: 'open' | 'selected';
 }
 
 export interface Reveal {
@@ -83,7 +85,8 @@ export function useReviewFocusState(
     // PR changed it, read-only when not).
     const show = (path: string, line: number) => {
       const f = files?.find((x) => x.path === path);
-      if (code?.tabs.some((t) => t.path === path)) setCode({ ...code, active: path });
+      if (code?.tabs.some((t) => t.path === path))
+        setCode({ ...code, active: path, ...(code.chat && { chat: 'open' }) });
       else if (f) setCode(fileTarget(f));
       else setCode({ title: path, tabs: [{ path }], active: path, nodeId: null });
       setReveal((r) => ({ file: path, line, n: (r?.n ?? 0) + 1 }));
@@ -137,6 +140,7 @@ export function useReviewFocusState(
         setFull(true);
       },
       isShowing: (path, line, ref) =>
+        code?.chat !== 'selected' &&
         code?.active === path &&
         reveal?.file === path &&
         reveal.line === line &&

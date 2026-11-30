@@ -79,6 +79,7 @@ export function DiagramCanvas({
   openNodeId = null,
   onOpen,
   onExpand,
+  onChat,
   expandingId = null,
 }: {
   graph: Diagram;
@@ -90,6 +91,7 @@ export function DiagramCanvas({
   openNodeId?: string | null;
   onOpen?: ((node: DiagramNode) => void) | undefined;
   onExpand?: (node: DiagramNode) => void;
+  onChat?: ((node: DiagramNode) => void) | undefined;
   expandingId?: string | null;
 }): JSX.Element {
   const flow = useRef<ReactFlowInstance<FlowNode> | null>(null);
@@ -281,6 +283,7 @@ export function DiagramCanvas({
           findings: findings?.get(n.id),
           onOpen: open,
           onExpand,
+          onChat,
         },
       })),
     ];
@@ -292,6 +295,7 @@ export function DiagramCanvas({
     expandingId,
     open,
     onExpand,
+    onChat,
     onLayoutChange,
     findings,
     findingsOpen,
