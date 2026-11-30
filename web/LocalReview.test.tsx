@@ -92,7 +92,7 @@ async function openLocalSession(api: Parameters<typeof stubApi>[0] = {}) {
   const fetchMock = stubApi(api);
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: /other/ }));
-  await userEvent.click(screen.getByRole('button', { name: 'Review my changes' }));
+  await userEvent.click(screen.getByRole('tab', { name: 'Review my changes' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Start reviewing my changes' }));
   await screen.findByRole('heading', { name: 'Local changes on mywork' });
   return fetchMock;
@@ -104,8 +104,8 @@ describe('reviewing local changes', () => {
     render(<App />);
     await userEvent.click(await screen.findByRole('button', { name: /other/ }));
 
-    expect(screen.getByRole('button', { name: 'Open a PR', pressed: true })).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Review my changes' }));
+    expect(screen.getByRole('tab', { name: 'Open a PR', selected: true })).toBeTruthy();
+    await userEvent.click(screen.getByRole('tab', { name: 'Review my changes' }));
 
     const base = await screen.findByRole<HTMLInputElement>('combobox', { name: /Base/ });
     expect(base.value).toBe('origin/main');
