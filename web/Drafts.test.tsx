@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Draft, type LineRange, parseApiJson } from './api';
 import { SessionView } from './SessionView';
@@ -278,6 +278,82 @@ describe('draft comments', () => {
 
     expect(await screen.findByRole('group', { name: 'Posted (2)' })).toBeTruthy();
     expect(within(queue()).queryAllByRole('listitem')).toEqual([]);
+  });
+
+  describe('while the posting modal is open (#15)', () => {
+    // jsdom has no scrollIntoView; selecting a draft scrolls its card into view.
+    beforeEach(() => {
+      Element.prototype.scrollIntoView = vi.fn();
+    });
+    const suggestion = (id: number) =>
+      draft({
+        id,
+        origin: 'agent',
+        agentRunId: 5,
+        agentName: 'Security',
+        severity: 'blocker',
+        state: 'suggested',
+        line: id,
+        endLine: id,
+        body: `**Finding ${id}**`,
+      });
+    const openModal = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: 'Post review…' }));
+      await screen.findByLabelText('Review summary');
+      const modal = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Post review' });
+      within(modal).getByRole('button', { name: 'Post review' }).focus();
+      return modal;
+    };
+    const patches = (f: ReturnType<typeof stubApi>) =>
+      f.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+
+    it('leaves the drafts behind it alone: a and d decide nothing, j and k move nothing', async () => {
+      const fetchMock = stubApi([suggestion(1), suggestion(2)]);
+      render(<SessionView session={session} onClosed={() => {}} />);
+      const first = (await within(queue()).findAllByRole('listitem'))[0];
+      if (!first) throw new Error('no draft');
+      await userEvent.click(within(first).getByRole('heading')); // the current draft
+      const current = () =>
+        within(queue())
+          .getAllByRole('listitem')
+          .findIndex((c) => c.getAttribute('aria-current') !== null);
+
+      await openModal();
+      await userEvent.keyboard('jakd');
+
+      expect(patches(fetchMock)).toEqual([]);
+      expect(current()).toBe(0);
+    });
+
+    it('keeps the panels as they are, wherever the focus is', async () => {
+      stubApi([suggestion(1)]);
+      render(<SessionView session={session} onClosed={() => {}} />);
+      const modal = await openModal();
+
+      await userEvent.keyboard(']');
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); // focus fell back to the page
+      await userEvent.keyboard('][[');
+
+      expect(modal.open).toBe(true);
+      expect(screen.getByRole('dialog', { name: 'Post review' })).toBe(modal);
+    });
+
+    it('Escape closes only the modal, not the code view behind it', async () => {
+      stubApi([suggestion(1)]);
+      render(<SessionView session={session} onClosed={() => {}} />);
+      const card = (await within(queue()).findAllByRole('listitem'))[0];
+      if (!card) throw new Error('no draft');
+      await userEvent.click(within(card).getByRole('heading')); // opens the code view there
+      const code = () => screen.queryByRole('region', { name: /^Code of / });
+      expect(code()).toBeTruthy();
+      await openModal();
+
+      await userEvent.keyboard('{Escape}');
+
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await new Promise((r) => setTimeout(r, 250)); // longer than the code view's closing animation
+      expect(code()).toBeTruthy();
+    });
   });
 
   it('shows the open file’s drafts as editor decorations', async () => {

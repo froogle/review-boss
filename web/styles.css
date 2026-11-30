@@ -2915,6 +2915,9 @@ ul.rules-used code {
   border: 1px solid var(--border-strong);
   box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 35%, transparent);
 }
+.post-dialog:not([open]) {
+  display: none; /* .stack's display would otherwise show it closed, until it unmounts */
+}
 .post-dialog::backdrop {
   background: color-mix(in srgb, var(--shadow) 45%, transparent);
 }

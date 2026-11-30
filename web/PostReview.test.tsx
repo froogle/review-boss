@@ -444,4 +444,38 @@ describe('PostReview', () => {
     expect(status.textContent).toMatch(/^Posted ✓/);
     expect(within(status).getByRole('link').getAttribute('href')).toBe(posted.url);
   });
+
+  it('stays open on Escape while the review is posting, so its outcome is shown', async () => {
+    let fail!: () => void;
+    stubApi({
+      post: () =>
+        new Promise((resolve) => {
+          fail = () =>
+            resolve(Response.json({ error: 'GitHub rejected the review: Nope' }, { status: 502 }));
+        }),
+    });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+    await screen.findByLabelText('Review summary');
+    await user.click(screen.getByRole('button', { name: 'Post review' }));
+    await screen.findByText('Posting review to GitHub');
+
+    await user.keyboard('{Escape}');
+    expect(dialog().open).toBe(true);
+
+    fail();
+    expect((await within(dialog()).findByRole('alert')).textContent).toBe(
+      'Posting failed: GitHub rejected the review: Nope',
+    );
+  });
+
+  it('links the latest of the reviews posted before', async () => {
+    const older = { ...posted, id: 0, url: 'https://github.com/acme/widgets/pull/7#r-9000' };
+    stubApi({ previous: [older, posted] });
+    render(<PostReview sessionId={1} onPosted={() => {}} />);
+
+    const status = await screen.findByRole('status');
+    expect(within(status).getByRole('link').getAttribute('href')).toBe(posted.url);
+  });
 });

@@ -59,6 +59,7 @@ export function ReviewPreviewForm({
     <form
       className="panel stack"
       aria-label="Review preview"
+      aria-busy={posting}
       onSubmit={(e) => {
         e.preventDefault();
         void post({
@@ -160,7 +161,8 @@ function PostActions({
   );
 }
 
-// The review's inline comments, read-only and grouped by file, in the order they are posted.
+// The review's inline comments, read-only and grouped by file (each file where its first comment
+// is; posting keeps the preview's order).
 function InlineComments({ comments }: { comments: PreviewComment[] }) {
   if (comments.length === 0) return <p className="muted">No inline comments.</p>;
   const byFile = new Map<string, PreviewComment[]>();

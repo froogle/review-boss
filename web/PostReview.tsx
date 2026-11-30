@@ -79,7 +79,8 @@ export function PostReview({
 
 // The posting flow in a native modal <dialog> (backdrop, focus trap, Escape to close), opened on
 // mount: consolidation (or the plain drafts), the preview, then the posted review's link.
-// Closing it (Cancel, Close or Escape) unmounts it, which stops a running consolidation.
+// Closing it (Cancel, Close or Escape) unmounts it, which stops a running consolidation. While a
+// review is posting it stays open (Escape too, like the disabled Cancel), so the outcome shows.
 function PostReviewDialog({
   sessionId,
   polishMine,
@@ -109,6 +110,9 @@ function PostReviewDialog({
       className="panel post-dialog stack"
       aria-label="Post review"
       onClose={onClose}
+      onCancel={(e) => {
+        if (ref.current?.querySelector('form[aria-busy="true"]')) e.preventDefault();
+      }}
     >
       <PhaseView
         phase={phase}
