@@ -676,8 +676,19 @@ describe('switching the open node (#49)', () => {
     );
     return viewport();
   }
-
-  it('pans to the new node at the zoom set by hand, without a second fit', async () => {
+  // A node's centre on the map, from where it is drawn.
+  const centreOf = (id: string) => {
+    const node = document.querySelector<HTMLElement>(
+      `.react-flow__node[data-id="${CSS.escape(id)}"]`,
+    );
+    const at = /translate\(([^)]*)\)/.exec(node?.style.transform ?? '')?.[1];
+    if (!node || at === undefined) throw new Error(`${id} is not drawn`);
+    const [left = 0, top = 0] = px(at);
+    const [width = 0, height = 0] = px(`${node.style.width}, ${node.style.height}`);
+    return { cx: left + width / 2, cy: top + height / 2 };
+  };
+  // The diagram on an 800×600 canvas, with App routes open and framed.
+  async function openOnCanvas() {
     // A browser's ResizeObserver reports the canvas once when it starts observing: d3 needs that
     // size to animate, and a fit from it must not follow the pan.
     vi.stubGlobal(
@@ -707,20 +718,22 @@ describe('switching the open node (#49)', () => {
     });
     await settled();
     await openNode('App routes');
-    await settled();
+    return settled();
+  }
+  // Where the viewport is with the node's centre in the canvas's centre at zoom `k`.
+  const centredOn = (id: string, k: number) => {
+    const { cx, cy } = centreOf(id);
+    return { x: 400 - cx * k, y: 300 - cy * k };
+  };
+
+  it('pans to the new node at the zoom set by hand, without a second fit', async () => {
+    await openOnCanvas();
     // Zoomed in by hand past the zoom a fit on an open node allows (at most 1).
     await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
     await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
     const { k } = await settled();
     expect(k).toBeGreaterThan(1);
-    const util = document.querySelector<HTMLElement>('.react-flow__node[data-id="util"]');
-    const at = /translate\(([^)]*)\)/.exec(util?.style.transform ?? '')?.[1];
-    if (!util || at === undefined) throw new Error('Util is not drawn');
-    const [left = 0, top = 0] = px(at);
-    const [width = 0, height = 0] = px(`${util.style.width}, ${util.style.height}`);
-    const cx = left + width / 2;
-    const cy = top + height / 2;
-    const target = { x: 400 - cx * k, y: 300 - cy * k };
+    const target = centredOn('util', k);
 
     const start = viewport();
     await openNode('Util');
@@ -741,5 +754,32 @@ describe('switching the open node (#49)', () => {
     // No second fit, nor a late one from the canvas's ResizeObserver.
     await sleep(700);
     expect(viewport().raw).toBe(end.raw);
+  });
+
+  it('keeps a zoom set by hand below the one a fit on an open node allows', async () => {
+    await openOnCanvas();
+    for (let i = 0; i < 4; i++)
+      await userEvent.click(screen.getByRole('button', { name: /zoom out/i }));
+    const { k } = await settled();
+    expect(k).toBeLessThan(0.65);
+
+    await openNode('Util');
+    const end = await settled();
+    expect(end.k).toBe(k);
+    expect(end.x).toBeCloseTo(centredOn('util', k).x, 1);
+    expect(end.y).toBeCloseTo(centredOn('util', k).y, 1);
+    await sleep(700);
+    expect(viewport().raw).toBe(end.raw);
+  });
+
+  it('a switch during the pan ends on the last node opened, at the same zoom', async () => {
+    const { k } = await openOnCanvas();
+    await openNode('Util');
+    await sleep(120);
+    await openNode('App routes');
+    const end = await settled();
+    expect(end.k).toBe(k);
+    expect(end.x).toBeCloseTo(centredOn('app', k).x, 1);
+    expect(end.y).toBeCloseTo(centredOn('app', k).y, 1);
   });
 });

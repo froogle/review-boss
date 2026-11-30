@@ -74,13 +74,16 @@ export function useFit(inputs: FitInputs): void {
         interpolate: 'linear',
       });
     };
-    // A ResizeObserver reports the size once when it starts: after a switch, that is no resize.
-    let skip = switched;
     if (switched) frame = requestAnimationFrame(() => (frame = requestAnimationFrame(pan)));
     else refit();
+    // A ResizeObserver reports the size when it starts observing: after a switch, a report of the
+    // size the canvas had then is no resize. A hidden canvas (0×0) is refit once it is shown.
+    const sizeOf = () => `${el.clientWidth}×${el.clientHeight}`;
+    let unchanged = switched ? sizeOf() : null;
     const ro = new ResizeObserver(() => {
-      if (skip) skip = false;
-      else refit();
+      if (unchanged === sizeOf()) return;
+      unchanged = null;
+      refit();
     });
     ro.observe(el);
     return () => {
