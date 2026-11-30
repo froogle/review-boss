@@ -51,13 +51,13 @@ export interface GhReviewThread {
   originalLine: number | null;
   originalStartLine: number | null;
   side: 'LEFT' | 'RIGHT';
-  comments: GhThreadComment[]; // oldest first
+  comments: GhThreadComment[]; // published ones only, oldest first
 }
 export interface GhThreadComment {
   id: string;
   author: string | null; // null: a deleted user
   body: string;
-  createdAt: string;
+  createdAt: string; // when it was published
   url: string;
 }
 
@@ -286,7 +286,7 @@ function ghErrorText(e: unknown): string {
 type GraphQl = (query: string, variables: JsonObject) => Promise<JsonObject>;
 
 const COMMENT_FIELDS =
-  'pageInfo { hasNextPage endCursor } nodes { fullDatabaseId author { login } body createdAt url }';
+  'pageInfo { hasNextPage endCursor } nodes { fullDatabaseId author { login } body createdAt publishedAt state url }';
 const REVIEW_THREADS = `query ReviewThreads($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     reviewThreads(first: 50, after: $after) { pageInfo { hasNextPage endCursor }
@@ -318,17 +318,33 @@ function ghBoolean(o: JsonObject, key: string): boolean {
   return value;
 }
 
-const toThreadComment = (value: unknown): GhThreadComment => {
+// One comment, or null while it is pending: in the viewer's own unsubmitted review, so not on
+// the PR for anyone else. A comment added to a pending review and submitted later counts from when
+// it was published (createdAt is when it was added).
+const toThreadComment = (value: unknown): GhThreadComment | null => {
   const c = ghObject(value);
+  if (ghString(c, 'state') === 'PENDING') return null;
   const author = c['author'];
+  const published = c['publishedAt'];
   return {
     id: ghString(c, 'fullDatabaseId'),
     author: author === null ? null : ghString(ghObject(author), 'login'),
     body: ghString(c, 'body'),
-    createdAt: ghString(c, 'createdAt'),
+    createdAt: typeof published === 'string' ? published : ghString(c, 'createdAt'),
     url: ghString(c, 'url'),
   };
 };
+
+// Ids are 64-bit integers as text: compare them as numbers without a JS number.
+const byId = (a: string, b: string): number =>
+  a.length === b.length ? a.localeCompare(b) : a.length - b.length;
+// Oldest first: by publish time (ISO 8601, so text order), then by id.
+const byTime = (a: GhThreadComment, b: GhThreadComment): number =>
+  a.createdAt === b.createdAt ? byId(a.id, b.id) : a.createdAt.localeCompare(b.createdAt);
+
+function publishedComments(nodes: unknown[]): GhThreadComment[] {
+  return nodes.map(toThreadComment).filter((c) => c !== null);
+}
 
 // One thread; its comments past the first page are read with `more`.
 async function toReviewThread(
@@ -341,10 +357,10 @@ async function toReviewThread(
     throw new TypeError('Unexpected output from gh: diffSide is not LEFT or RIGHT');
   const nodeId = ghString(t, 'id');
   let page = ghPage(ghObject(t['comments']));
-  const comments = page.nodes.map(toThreadComment);
+  const comments = publishedComments(page.nodes);
   while (page.next !== null) {
     page = ghPage(await more(nodeId, page.next));
-    comments.push(...page.nodes.map(toThreadComment));
+    comments.push(...publishedComments(page.nodes));
   }
   return {
     nodeId,
@@ -357,7 +373,7 @@ async function toReviewThread(
     originalLine: ghNullableNumber(t, 'originalLine'),
     originalStartLine: ghNullableNumber(t, 'originalStartLine'),
     side,
-    comments,
+    comments: comments.toSorted(byTime),
   };
 }
 
@@ -376,7 +392,10 @@ async function readReviewThreads(
   do {
     const data = await graphql(REVIEW_THREADS, { owner, name, number, after });
     const page = ghPage(ghPath(data, 'repository', 'pullRequest', 'reviewThreads'));
-    for (const t of page.nodes) threads.push(await toReviewThread(t, more));
+    for (const node of page.nodes) {
+      const thread = await toReviewThread(node, more);
+      if (thread.comments.length > 0) threads.push(thread); // all pending: not on the PR yet
+    }
     after = page.next;
   } while (after !== null);
   return threads;

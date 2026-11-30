@@ -145,12 +145,21 @@ describe('ghGitHub', () => {
   describe('review threads', () => {
     // GitHub's review threads in GraphQL's shape: a current thread with a reply by a deleted user,
     // and an outdated thread. Comment ids are beyond 2^53: they must stay text.
-    const ghThreadComment = (id: string, login: string | null, body: string) => ({
+    // A published comment, unless `over` says otherwise.
+    const ghThreadComment = (
+      id: string,
+      login: string | null,
+      body: string,
+      over: Record<string, unknown> = {},
+    ) => ({
       fullDatabaseId: id,
       author: login === null ? null : { login },
       body,
       createdAt: '2026-11-27T10:00:00Z',
+      publishedAt: '2026-11-27T10:00:00Z',
+      state: 'SUBMITTED',
       url: `https://github.com/acme/widgets/pull/7#discussion_r${id}`,
+      ...over,
     });
     const page = (nodes: unknown[], hasNextPage = false, endCursor: string | null = null) => ({
       pageInfo: { hasNextPage, endCursor },
@@ -315,6 +324,58 @@ describe('ghGitHub', () => {
       await expect(ghGitHub(noId.exec, tmp).reviewThreads(repo(), 7)).rejects.toThrow(
         'Unexpected output from gh: fullDatabaseId is not text',
       );
+    });
+
+    it('orders comments by when they were published: a reply added to a pending review comes when it was submitted', async () => {
+      const thread = ghThread({
+        comments: page([
+          ghThreadComment('1', 'me', 'Rename', {
+            createdAt: '2026-11-27T10:00:00Z',
+            publishedAt: '2026-11-27T10:00:00Z',
+          }),
+          // Added to octocat's pending review at 10:01, submitted at 10:05.
+          ghThreadComment('2', 'octocat', 'No', {
+            createdAt: '2026-11-27T10:01:00Z',
+            publishedAt: '2026-11-27T10:05:00Z',
+          }),
+          ghThreadComment('3', 'me', 'Please', {
+            createdAt: '2026-11-27T10:02:00Z',
+            publishedAt: '2026-11-27T10:02:00Z',
+          }),
+        ]),
+      });
+      const { exec } = stubGraphql(() => threadsPage(page([thread])));
+      const [read] = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(read?.comments.map((c) => [c.id, c.createdAt])).toEqual([
+        ['1', '2026-11-27T10:00:00Z'],
+        ['3', '2026-11-27T10:02:00Z'],
+        ['2', '2026-11-27T10:05:00Z'],
+      ]);
+    });
+
+    it('leaves out pending comments (not yet published), and a thread with nothing else', async () => {
+      const pending = { state: 'PENDING', publishedAt: null };
+      const { exec } = stubGraphql(() =>
+        threadsPage(
+          page([
+            ghThread({
+              comments: page([
+                ghThreadComment('1', 'me', 'Rename'),
+                ghThreadComment('2', 'octocat', 'No'),
+                ghThreadComment('3', 'me', 'Draft reply', pending),
+              ]),
+            }),
+            ghThread({
+              id: 'PRRT_2',
+              comments: page([ghThreadComment('4', 'me', 'Unsent', pending)]),
+            }),
+          ]),
+        ),
+      );
+      const threads = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(threads.map((t) => [t.nodeId, t.comments.map((c) => c.id)])).toEqual([
+        ['PRRT_1', ['1', '2']],
+      ]);
     });
 
     it("fails with GitHub's message when the query fails", async () => {
