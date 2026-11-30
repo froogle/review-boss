@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,17 +31,31 @@ function streamed() {
   };
 }
 
-const turn = (role: ChatTurn['role'], text: string): ChatTurn => ({
+const turn = (role: ChatTurn['role'], text: string, headSha = 'h1'): ChatTurn => ({
   role,
   text,
-  headSha: 'h1',
+  headSha,
   createdAt: '2026-11-30T10:00:00.000Z',
 });
 
-// GET of the thread answers `turns`; each POST takes the next of `answers`.
-function stubServer(turns: ChatTurn[], ...answers: Response[]) {
+// GET of the thread answers `turns` and the session's head (`h1` unless given); each POST takes
+// the next of `answers`; DELETE (Clear) answers `cleared` (204 unless given).
+function stubServer(
+  turns: ChatTurn[] | { turns: ChatTurn[]; headSha?: string; cleared?: Response },
+  ...answers: Response[]
+) {
+  const {
+    headSha = 'h1',
+    cleared = new Response(null, { status: 204 }),
+    ...thread
+  } = Array.isArray(turns) ? { turns } : turns;
   const posts: { body: unknown; signal: AbortSignal | null | undefined }[] = [];
+  const deletes: string[] = [];
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'DELETE') {
+      deletes.push(url);
+      return cleared;
+    }
     if (init?.method === 'POST') {
       expect(url).toBe('/api/sessions/3/diagram/chat');
       posts.push({
@@ -53,11 +67,19 @@ function stubServer(turns: ChatTurn[], ...answers: Response[]) {
       return next;
     }
     expect(url).toBe('/api/sessions/3/diagram/chat/api');
-    return Response.json({ turns });
+    return Response.json({ turns: thread.turns, headSha });
   });
   vi.stubGlobal('fetch', fetchMock);
-  return posts;
+  return Object.assign(posts, { deletes });
 }
+
+const dividers = () =>
+  screen.queryAllByRole('separator', { name: 'New commits since this message' });
+// The thread's items in order: each turn's text, and 'DIVIDER' for a divider.
+const items = () =>
+  [...screen.getByRole('list', { name: 'Chat about API routes' }).children].map((li) =>
+    li.getAttribute('role') === 'separator' ? 'DIVIDER' : li.textContent,
+  );
 
 const show = () => render(<NodeChat sessionId={3} nodeId="api" label="API routes" />);
 const input = () =>
@@ -155,5 +177,79 @@ describe('NodeChat', () => {
     await ask('Still there?');
     unmount();
     expect(posts[0]?.signal?.aborted).toBe(true);
+  });
+
+  it('clears the thread: deletes it on the server and empties it', async () => {
+    const server = stubServer([turn('user', 'Old?'), turn('assistant', 'Old answer.')]);
+    show();
+    expect(await screen.findByText('Old?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(server.deletes).toEqual(['/api/sessions/3/diagram/chat/api']);
+    await waitFor(() => expect(screen.queryByText('Old?')).toBeNull());
+    expect(screen.queryByText('Old answer.')).toBeNull();
+  });
+
+  it('keeps the thread and says so when Clear fails', async () => {
+    stubServer({
+      turns: [turn('user', 'Old?'), turn('assistant', 'Old answer.')],
+      cleared: Response.json(
+        { error: 'A question about this node is still running' },
+        { status: 409 },
+      ),
+    });
+    show();
+    expect(await screen.findByText('Old?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(
+      /Could not clear.*still running/,
+    );
+    expect(screen.getByText('Old?')).toBeTruthy();
+  });
+
+  it('disables Clear while a question runs', async () => {
+    const s = streamed();
+    stubServer([], s.response);
+    show();
+    await ask('Busy?');
+    expect(screen.getByRole('button', { name: 'Clear' })).toHaveProperty('disabled', true);
+    s.push({ answer: 'Done.' });
+    s.end();
+    expect(await screen.findByText('Done.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Clear' })).toHaveProperty('disabled', false);
+  });
+
+  it('shows a divider before each turn that ran against another head than the turn before it', async () => {
+    stubServer({
+      turns: [
+        turn('user', 'One?', 'h1'),
+        turn('assistant', 'First.', 'h1'),
+        turn('user', 'Two?', 'h1'),
+        turn('assistant', 'Second.', 'h1'),
+        turn('user', 'Three?', 'h2'),
+        turn('assistant', 'Third.', 'h2'),
+      ],
+      headSha: 'h2',
+    });
+    show();
+    expect(await screen.findByText('Three?')).toBeTruthy();
+    expect(dividers()).toHaveLength(1);
+    expect(items()).toEqual(['One?', 'First.', 'Two?', 'Second.', 'DIVIDER', 'Three?', 'Third.']);
+  });
+
+  it("shows a divider before a new question when the head moved since the thread's last turn", async () => {
+    const s = streamed();
+    stubServer(
+      { turns: [turn('user', 'Before?', 'h1'), turn('assistant', 'Old.', 'h1')], headSha: 'h2' },
+      s.response,
+    );
+    show();
+    expect(await screen.findByText('Before?')).toBeTruthy();
+    expect(dividers()).toHaveLength(0);
+    await ask('After?');
+    expect(items()).toEqual(['Before?', 'Old.', 'DIVIDER', 'After?']);
+    s.push({ answer: 'New.' });
+    s.end();
+    expect(await screen.findByText('New.')).toBeTruthy();
+    expect(items()).toEqual(['Before?', 'Old.', 'DIVIDER', 'After?', 'New.']);
   });
 });

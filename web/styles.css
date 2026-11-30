@@ -2961,6 +2961,20 @@ ul.rules-used code {
   margin: 0;
   white-space: pre-wrap;
 }
+/* #44: where the PR head moved between two turns */
+.node-chat-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.node-chat-divider::before,
+.node-chat-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
 .node-chat-progress,
 .node-chat-error,
 .node-chat-form {

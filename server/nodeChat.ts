@@ -197,3 +197,8 @@ export function listTurns(db: Db, sessionId: number, nodeId: string): ChatTurn[]
     )
     .all(sessionId, nodeId);
 }
+
+// Clear (#44): deletes the node's thread, so the next question starts a new one.
+export function clearThread(db: Db, sessionId: number, nodeId: string): void {
+  db.prepare('DELETE FROM node_chats WHERE session_id = ? AND node_id = ?').run(sessionId, nodeId);
+}

@@ -72,6 +72,7 @@ const missing: [Method, string, object | undefined, number, string][] = [
     'No such open session or diagram node',
   ],
   ['GET', '/api/sessions/99/diagram/chat/n1', undefined, 404, 'No such session'],
+  ['DELETE', '/api/sessions/99/diagram/chat/n1', undefined, 404, 'No such open session'],
   [
     'POST',
     '/api/sessions/99/diagram/chat',

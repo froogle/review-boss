@@ -1,7 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 
 import { AgentRunError, runOnce } from '../agents/runOnce';
-import { buildNodeChatPrompt, listTurns, nodeChatSpec, saveExchange } from '../nodeChat';
+import {
+  buildNodeChatPrompt,
+  clearThread,
+  listTurns,
+  nodeChatSpec,
+  saveExchange,
+} from '../nodeChat';
 import { expandNode } from '../review/expand';
 import { runLabel } from '../review/runNames';
 import {
@@ -20,7 +26,7 @@ import {
 } from './context';
 
 // The session's change map (spec §7): the Cartographer's diagram, its manual layout, expanding a
-// node, and chatting about a node (#42).
+// node, and chatting about a node (#42, #44).
 export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): void {
   const { db, exec, github, now, runner, agentRuns } = ctx;
 
@@ -86,21 +92,24 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
     },
   );
 
-  // A node's chat thread (#42), oldest turn first; still readable after the session is closed.
-  app.get<{ Params: { id: number; nodeId: string } }>(
-    '/api/sessions/:id/diagram/chat/:nodeId',
-    {
-      schema: {
-        params: {
-          type: 'object',
-          properties: { id: { type: 'integer' }, nodeId: { type: 'string' } },
-        },
+  const threadParams = {
+    schema: {
+      params: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, nodeId: { type: 'string' } },
       },
     },
+  };
+
+  // A node's chat thread (#42), oldest turn first, and the head a new turn runs against (#44);
+  // still readable after the session is closed.
+  app.get<{ Params: { id: number; nodeId: string } }>(
+    '/api/sessions/:id/diagram/chat/:nodeId',
+    threadParams,
     async (req, reply) => {
       const session = await getSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such session' });
-      return { turns: listTurns(db, session.id, req.params.nodeId) };
+      return { turns: listTurns(db, session.id, req.params.nodeId), headSha: session.headSha };
     },
   );
 
@@ -149,6 +158,21 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
       } finally {
         running.delete(thread);
       }
+    },
+  );
+
+  // Clear (#44): deletes a node's thread (204, also when it has no turns); 409 while a turn runs
+  // on it, as that turn's question and answer would be stored after the clear.
+  app.delete<{ Params: { id: number; nodeId: string } }>(
+    '/api/sessions/:id/diagram/chat/:nodeId',
+    threadParams,
+    async (req, reply) => {
+      const session = await openSession(db, req.params.id);
+      if (!session) return reply.code(404).send({ error: 'No such open session' });
+      if (running.has(`${session.id}:${req.params.nodeId}`))
+        return reply.code(409).send({ error: 'A question about this node is still running' });
+      clearThread(db, session.id, req.params.nodeId);
+      return reply.code(204).send();
     },
   );
 }

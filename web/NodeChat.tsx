@@ -1,15 +1,16 @@
-import { type JSX, useEffect, useRef, useState } from 'react';
+import { Fragment, type JSX, useEffect, useRef, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { AgentProgress } from './AgentProgress';
-import { type AgentStep, type ChatTurn, getJson, streamAnswer } from './api';
+import { type AgentStep, type ChatTurn, del, getJson, streamAnswer } from './api';
 import { Markdown } from './Markdown';
 
 // The code pane's Chat tab (#42): ask Claude about one diagram node. Shows the node's stored
 // thread, then one question at a time: progress with Stop, then the Markdown answer, or the
 // error with Retry. Stop, or the tab going away, aborts the request, which cancels the agent.
+// Clear deletes the thread; a divider marks where the PR head moved between two turns (#44).
 
-type Turn = Pick<ChatTurn, 'role' | 'text'>;
+type Turn = Pick<ChatTurn, 'role' | 'text' | 'headSha'>;
 
 export function NodeChat({
   sessionId,
@@ -24,7 +25,9 @@ export function NodeChat({
     | { kind: 'loading'; question: string; step: 'starting' | AgentStep; startedAt: number }
     | { kind: 'error'; question: string; message: string };
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [head, setHead] = useState(''); // the session head new turns run against
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const [text, setText] = useState('');
   const running = useRef<AbortController | null>(null);
@@ -34,10 +37,12 @@ export function NodeChat({
     let live = true;
     setTurns([]);
     setLoadError(null);
-    getJson<{ turns: ChatTurn[] }>(
-      `/api/sessions/${sessionId}/diagram/chat/${encodeURIComponent(nodeId)}`,
-    ).then(
-      (thread) => live && setTurns(thread.turns),
+    getJson<{ turns: ChatTurn[]; headSha: string }>(threadUrl(sessionId, nodeId)).then(
+      (thread) => {
+        if (!live) return;
+        setTurns(thread.turns);
+        setHead(thread.headSha);
+      },
       (e: unknown) => live && setLoadError(errorMessage(e)),
     );
     return () => {
@@ -62,8 +67,8 @@ export function NodeChat({
       (answer) => {
         setTurns((t) => [
           ...t,
-          { role: 'user', text: question },
-          { role: 'assistant', text: answer },
+          { role: 'user', text: question, headSha: head },
+          { role: 'assistant', text: answer, headSha: head },
         ]);
         setAsking(null);
       },
@@ -73,23 +78,47 @@ export function NodeChat({
     );
   };
 
+  const clear = () => {
+    setClearError(null);
+    del(threadUrl(sessionId, nodeId)).then(
+      () => setTurns([]),
+      (e: unknown) => setClearError(errorMessage(e)),
+    );
+  };
+
   const stop = () => {
     running.current?.abort();
     if (asking) setText(asking.question);
     setAsking(null);
   };
 
+  // The question being asked shows as the thread's next turn, on the current head.
+  const shown = asking
+    ? [...turns, { role: 'user', text: asking.question, headSha: head } as const]
+    : turns;
+
   return (
     <div className="node-chat">
       <ol className="node-chat-turns" aria-label={`Chat about ${label}`}>
-        {turns.map((t, i) => (
-          <ChatBubble key={i} turn={t} />
+        {shown.map((t, i) => (
+          <Fragment key={i}>
+            {i > 0 && t.headSha !== shown[i - 1]?.headSha && (
+              <li role="separator" aria-label={NEW_COMMITS} className="node-chat-divider">
+                {NEW_COMMITS}
+              </li>
+            )}
+            <ChatBubble turn={t} />
+          </Fragment>
         ))}
-        {asking && <ChatBubble turn={{ role: 'user', text: asking.question }} />}
       </ol>
       {loadError !== null && (
         <p role="alert" className="node-chat-error">
           Could not load the chat: {loadError}
+        </p>
+      )}
+      {clearError !== null && (
+        <p role="alert" className="node-chat-error">
+          Could not clear the chat: {clearError}
         </p>
       )}
       {asking?.kind === 'loading' && (
@@ -128,6 +157,9 @@ export function NodeChat({
         <button type="submit" disabled={busy || text.trim() === ''}>
           Send
         </button>
+        <button type="button" onClick={clear} disabled={busy}>
+          Clear
+        </button>
       </form>
     </div>
   );
@@ -140,3 +172,8 @@ function ChatBubble({ turn }: { turn: Turn }) {
     </li>
   );
 }
+
+const threadUrl = (sessionId: number, nodeId: string) =>
+  `/api/sessions/${sessionId}/diagram/chat/${encodeURIComponent(nodeId)}`;
+
+const NEW_COMMITS = 'New commits since this message';
