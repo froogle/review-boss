@@ -222,6 +222,20 @@ describe('hc AgentRunner', () => {
     expect(argv.at(-1)).toMatch(/^Read \/.+\/task\.md and follow/);
   });
 
+  it('starts claude at medium effort, with the env vars that would override it unset', async () => {
+    const { hc, runner, spec } = setup(ok);
+    await collect(runner.start(spec, input).events);
+
+    const run = hcRunCall(hc);
+    const argv = run.slice(run.indexOf('--') + 1);
+    const claudeAt = argv.indexOf('claude');
+    // A claude flag, after the env prefix.
+    expect(argv.indexOf('--effort')).toBeGreaterThan(claudeAt);
+    expect(argv[argv.indexOf('--effort') + 1]).toBe('medium');
+    const unset = argv.slice(0, claudeAt).filter((_, i, a) => a[i - 1] === '-u');
+    expect(unset).toEqual(expect.arrayContaining(['CLAUDE_CODE_EFFORT_LEVEL', 'CLAUDE_EFFORT']));
+  });
+
   // hc has no StructuredOutput tool (that comes from -p --json-schema): the runner says how to return.
   it('tells claude to write findings.json, and no agent spec mentions StructuredOutput', async () => {
     const { hc, runner, spec } = setup(ok);

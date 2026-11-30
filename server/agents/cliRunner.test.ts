@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
+import { consolidationSpec } from '../consolidation';
+import { explainSpec } from '../explain';
 import { isJsonObject, parseJson, parseJsonObject } from '../json';
+import { baseMapSpec } from '../review/architectureMap';
+import { CARTOGRAPHER, cartographerSpec } from '../review/cartographer';
+import { applyAgentConfig } from '../review/config';
+import { expandSpec } from '../review/expand';
+import { FOLLOW_UP, followUpSpec } from '../review/followUp';
+import { matchSpec } from '../review/matching';
+import { REVIEWERS, reviewerSpec } from '../review/reviewers';
 import { fakeClaude, loadFixtureSchema, loadTranscript, withResult } from '../testing/fakeClaude';
 import { createCliRunner } from './cliRunner';
 import type { AgentEvent, AgentSpec } from './runner';
@@ -114,6 +123,45 @@ describe('CLI AgentRunner', () => {
       },
     });
     expect(a.join(' ')).not.toMatch(/bypass|dangerously/i);
+  });
+
+  it('starts claude at medium effort, which the shell cannot override', async () => {
+    const spawn = fakeClaude({ events: sample });
+    const r = createCliRunner({
+      spawn,
+      userHome: '/home/user',
+      env: { CLAUDE_CODE_EFFORT_LEVEL: 'max', PATH: '/usr/bin' },
+    });
+    await collect(r.start(spec, input).events);
+    const call = spawn.calls[0];
+    if (!call) throw new Error('claude was not spawned');
+    expect(call.args[call.args.indexOf('--effort') + 1]).toBe('medium');
+    expect(call.args).toContain('--effort');
+    // The CLI ranks the env var above --effort.
+    expect(call.env).not.toHaveProperty('CLAUDE_CODE_EFFORT_LEVEL');
+    expect(call.env['PATH']).toBe('/usr/bin');
+  });
+
+  it('starts every agent at medium effort, Haiku ones and reviewers switched to Haiku included', () => {
+    const specs: AgentSpec[] = [
+      ...REVIEWERS.map(reviewerSpec),
+      ...REVIEWERS.map((rv) => applyAgentConfig(reviewerSpec(rv), { model: 'haiku' })),
+      cartographerSpec(CARTOGRAPHER),
+      baseMapSpec(CARTOGRAPHER),
+      consolidationSpec(),
+      followUpSpec(FOLLOW_UP),
+      expandSpec(),
+      explainSpec(),
+      matchSpec(),
+    ];
+    expect(specs.filter((s) => s.model === 'haiku').length).toBeGreaterThanOrEqual(4);
+    const { spawn, runner: r } = runner();
+    const efforts = specs.map((s) => {
+      r.cancel(r.start(s, input));
+      const a = spawn.calls.at(-1)?.args ?? [];
+      return `${s.key}: ${a.includes('--effort') ? String(a[a.indexOf('--effort') + 1]) : 'none'}`;
+    });
+    expect(efforts).toEqual(specs.map((s) => `${s.key}: medium`));
   });
 
   it('also excludes CLAUDE.md files under CLAUDE_CONFIG_DIR when it is set', async () => {

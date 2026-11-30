@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 
 import { allowRules, DEFAULT_TOOLS } from './reviewerPolicy';
-import type { AgentSpec } from './runner';
+import { type AgentSpec, DEFAULT_EFFORT } from './runner';
 
 // The interactive claude an hc run starts in its terminal (ADR 0002): where claude keeps its
 // files, the run dir it is given, task.md, and its command line (the ADR 0001 flags).
@@ -72,6 +72,8 @@ const INHERITED_CLAUDE_VARS = [
   'CLAUDE_PID',
   'CLAUDE_EFFORT',
   'AI_AGENT',
+  // The CLI ranks it above --effort; it can come from the shell that started the core.
+  'CLAUDE_CODE_EFFORT_LEVEL',
 ];
 
 // The `env` arguments claude is started with in the terminal.
@@ -99,6 +101,8 @@ export function claudeArgs(
   return [
     '--model',
     spec.model,
+    '--effort',
+    spec.effort ?? DEFAULT_EFFORT,
     '--session-id',
     sessionId, // to find its session log (transcript, usage, checks)
     '--setting-sources',

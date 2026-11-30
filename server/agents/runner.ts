@@ -5,6 +5,12 @@
 
 export type AgentStatus = 'queued' | 'working' | 'done' | 'error';
 
+// The claude CLI's --effort levels.
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+// Every agent's effort unless its spec sets one (none does).
+export const DEFAULT_EFFORT: Effort = 'medium';
+
 // T: the output type, the one outputSchema describes. ajv's JSONSchemaType<T> could tie the two
 // only for schemas without optional fields (it needs `nullable` on them, which would change the
 // schema the agent is given), so each spec reads its output with a typed guard written next to
@@ -12,6 +18,7 @@ export type AgentStatus = 'queued' | 'working' | 'done' | 'error';
 export interface AgentSpec<T = unknown> {
   key: string; // e.g. 'security'; later 'performance', 'cartographer', ...
   model: string; // CLI alias or full model id
+  effort?: Effort; // default DEFAULT_EFFORT
   systemPrompt: string;
   outputSchema: object; // JSON Schema the final result must match
   // Reads output that matched the schema as a T, with the checks JSON Schema can't express;
