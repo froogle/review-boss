@@ -80,6 +80,7 @@ export function DiagramCanvas({
   onOpen,
   onExpand,
   onChat,
+  chatNodeIds,
   expandingId = null,
 }: {
   graph: Diagram;
@@ -92,6 +93,7 @@ export function DiagramCanvas({
   onOpen?: ((node: DiagramNode) => void) | undefined;
   onExpand?: (node: DiagramNode) => void;
   onChat?: ((node: DiagramNode) => void) | undefined;
+  chatNodeIds?: ReadonlySet<string> | undefined; // nodes with a chat thread (#45)
   expandingId?: string | null;
 }): JSX.Element {
   const flow = useRef<ReactFlowInstance<FlowNode> | null>(null);
@@ -284,6 +286,7 @@ export function DiagramCanvas({
           onOpen: open,
           onExpand,
           onChat,
+          hasChat: chatNodeIds?.has(n.id) ?? false,
         },
       })),
     ];
@@ -296,6 +299,7 @@ export function DiagramCanvas({
     open,
     onExpand,
     onChat,
+    chatNodeIds,
     onLayoutChange,
     findings,
     findingsOpen,

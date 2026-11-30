@@ -167,6 +167,17 @@ function SessionMain({
     [files, open],
   );
   const chatNode = useCallback((node: DiagramNode) => openNode(node, true), [openNode]);
+  // The nodes with a chat thread (#45): loaded with each map, then kept up to date by the Chat
+  // tab (a first answer adds its node, Clear removes it).
+  const [chatNodeIds, setChatNodeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const threadChanged = useCallback((nodeId: string, has: boolean) => {
+    setChatNodeIds((ids) => {
+      const next = new Set(ids);
+      if (has) next.add(nodeId);
+      else next.delete(nodeId);
+      return next;
+    });
+  }, []);
   // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
   const diagramDrafts = useMemo(
     () => [...drafts.drafts, ...drafts.suppressed],
@@ -179,10 +190,18 @@ function SessionMain({
         openNodeId={code?.nodeId ?? null}
         onOpenNode={openNode}
         onChatNode={chatNode}
+        chatNodeIds={chatNodeIds}
+        onChatNodeIds={setChatNodeIds}
         drafts={diagramDrafts}
       />
       {code && (
-        <CodePane sessionId={sessionId} files={files ?? []} threads={threads} drafts={drafts} />
+        <CodePane
+          sessionId={sessionId}
+          files={files ?? []}
+          threads={threads}
+          drafts={drafts}
+          onThreadChange={threadChanged}
+        />
       )}
     </main>
   );

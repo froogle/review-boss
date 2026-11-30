@@ -29,6 +29,7 @@ type NodeData = DiagramNode & {
   onOpen?: (node: DiagramNode) => void;
   onExpand?: ((node: DiagramNode) => void) | undefined;
   onChat?: ((node: DiagramNode) => void) | undefined;
+  hasChat: boolean; // the node has a chat thread: its 💬 shows a dot (#45)
 };
 export type ComponentNodeType = Node<NodeData & Record<string, unknown>, 'component'>;
 export type LaneNodeType = Node<Lane & { first: boolean } & Record<string, unknown>, 'lane'>;
@@ -296,12 +297,13 @@ function ComponentNode({ data }: NodeProps<ComponentNodeType>): JSX.Element {
       )}
       {data.onChat && (
         <button
-          className="diagram-chat nopan nodrag"
-          aria-label={`Chat about ${data.label}`}
+          className={`diagram-chat nopan nodrag${data.hasChat ? ' has-chat' : ''}`}
+          aria-label={`Chat about ${data.label}${data.hasChat ? ' (has a conversation)' : ''}`}
           title="Ask Claude about this component"
           onClick={() => data.onChat?.(node)}
         >
           💬
+          {data.hasChat && <span className="dot diagram-chat-dot" aria-hidden />}
         </button>
       )}
       <Handles handles={HANDLES.slice(3)} card />

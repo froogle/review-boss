@@ -970,6 +970,16 @@ button.card:hover:not(:disabled) {
 .diagram-expand:has(.spinner) {
   color: var(--status-working);
 }
+/* A node with a chat thread (#45): its 💬 stays visible, with an accent dot */
+.diagram-chat.has-chat {
+  opacity: 1;
+}
+.diagram-chat-dot {
+  --c: var(--accent);
+  position: absolute;
+  top: -2px;
+  right: -2px;
+}
 /* Expansion progress / failure, floating over the canvas */
 .diagram-toast {
   position: absolute;

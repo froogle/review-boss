@@ -619,6 +619,29 @@ describe('DELETE /api/sessions/:id/diagram/chat/:nodeId', () => {
     await app.close();
   });
 
+  it("leaves the same node's thread in another session alone", async () => {
+    const opened = await openSession(answered('Here.'), answered('There.'));
+    const { app, session, chat, thread, clear } = opened;
+    const other = await secondSession(opened);
+    await chat({ nodeId: 'api', message: 'Here?' });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${other.id}/diagram/chat`,
+      payload: { nodeId: 'api', message: 'There?' },
+    });
+    expect((await clear('api', session.id)).statusCode).toBe(204);
+    expect(await thread('api')).toEqual([]);
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/sessions/${other.id}/diagram/chat/api`,
+    });
+    expect(res.json<{ turns: ChatTurn[] }>().turns.map((t) => t.text)).toEqual([
+      'There?',
+      'There.',
+    ]);
+    await app.close();
+  });
+
   it('answers 204 for a thread with no turns', async () => {
     const { app, clear } = await openSession();
     expect((await clear('api')).statusCode).toBe(204);
@@ -650,6 +673,51 @@ describe('DELETE /api/sessions/:id/diagram/chat/:nodeId', () => {
     await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/close` });
     expect((await clear('api')).statusCode).toBe(404);
     expect(await thread('api')).toHaveLength(2);
+    await app.close();
+  });
+});
+
+describe('GET /api/sessions/:id/diagram/chat', () => {
+  const listed = async (app: ReturnType<typeof buildApp>, sessionId: number) => {
+    const res = await app.inject({ method: 'GET', url: `/api/sessions/${sessionId}/diagram/chat` });
+    expect(res.statusCode, res.body).toBe(200);
+    return res.json<{ nodeIds: string[] }>().nodeIds;
+  };
+
+  it('lists the nodes of the current map that have a thread, leaving out threads whose node is gone', async () => {
+    const { app, session, chat, clear } = await openSession(
+      answered('A.'),
+      answered('D.'),
+      answered('W.'),
+    );
+    expect(await listed(app, session.id)).toEqual([]);
+    await chat({ nodeId: 'api', message: 'Api?' });
+    await chat({ nodeId: 'db', message: 'Db?' });
+    await chat({ nodeId: 'web', message: 'Web?' });
+    await clear('web');
+    expect(await listed(app, session.id)).toEqual(['api', 'db']);
+
+    // A Cartographer re-run replaces the map: 'db' is no longer on it
+    const db = openDb(home);
+    db.prepare('UPDATE session_diagrams SET graph_json = ? WHERE session_id = ?').run(
+      JSON.stringify({ ...graph, nodes: graph.nodes.filter((n) => n.id !== 'db') }),
+      session.id,
+    );
+    db.close();
+    expect(await listed(app, session.id)).toEqual(['api']);
+    await app.close();
+  });
+
+  it('lists none for a session without a map, and still lists after the session is closed', async () => {
+    const { app, session, chat } = await openSession();
+    await chat({ nodeId: 'api', message: 'Before close?' });
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/close` });
+    expect(await listed(app, session.id)).toEqual(['api']);
+
+    const db = openDb(home);
+    db.prepare('DELETE FROM session_diagrams WHERE session_id = ?').run(session.id);
+    db.close();
+    expect(await listed(app, session.id)).toEqual([]);
     await app.close();
   });
 });

@@ -81,7 +81,8 @@ const items = () =>
     li.getAttribute('role') === 'separator' ? 'DIVIDER' : li.textContent,
   );
 
-const show = () => render(<NodeChat sessionId={3} nodeId="api" label="API routes" />);
+const show = () =>
+  render(<NodeChat sessionId={3} nodeId="api" label="API routes" onThreadChange={() => {}} />);
 const input = () =>
   screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Ask about API routes' });
 const ask = async (text: string) => {
@@ -189,6 +190,46 @@ describe('NodeChat', () => {
     expect(screen.queryByText('Old answer.')).toBeNull();
   });
 
+  it('clears a node whose id needs encoding in the URL', async () => {
+    const deletes: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          deletes.push(url);
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({
+          turns: [turn('user', 'Odd?'), turn('assistant', 'Odd.')],
+          headSha: 'h1',
+        });
+      }),
+    );
+    render(
+      <NodeChat sessionId={3} nodeId="a/b#c?d%e" label="API routes" onThreadChange={() => {}} />,
+    );
+    expect(await screen.findByText('Odd?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(deletes).toEqual(['/api/sessions/3/diagram/chat/a%2Fb%23c%3Fd%25e']);
+    await waitFor(() => expect(screen.queryByText('Odd?')).toBeNull());
+  });
+
+  it('starts over on Clear: a failed question and its Retry go too', async () => {
+    const s = streamed();
+    stubServer([turn('user', 'Old?'), turn('assistant', 'Old answer.')], s.response);
+    show();
+    expect(await screen.findByText('Old?')).toBeTruthy();
+    await ask('Failing?');
+    s.push({ error: 'Timed out' });
+    s.end();
+    expect((await screen.findByRole('alert')).textContent).toMatch('Timed out');
+    await userEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(screen.queryByText('Old?')).toBeNull());
+    expect(items()).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the thread and says so when Clear fails', async () => {
     stubServer({
       turns: [turn('user', 'Old?'), turn('assistant', 'Old answer.')],
@@ -234,6 +275,21 @@ describe('NodeChat', () => {
     expect(await screen.findByText('Three?')).toBeTruthy();
     expect(dividers()).toHaveLength(1);
     expect(items()).toEqual(['One?', 'First.', 'Two?', 'Second.', 'DIVIDER', 'Three?', 'Third.']);
+  });
+
+  it("shows no divider before a new question on the head of the thread's last turn", async () => {
+    const s = streamed();
+    stubServer(
+      { turns: [turn('user', 'Before?', 'h1'), turn('assistant', 'Old.', 'h1')], headSha: 'h1' },
+      s.response,
+    );
+    show();
+    expect(await screen.findByText('Before?')).toBeTruthy();
+    await ask('Again?');
+    s.push({ answer: 'Same.' });
+    s.end();
+    expect(await screen.findByText('Same.')).toBeTruthy();
+    expect(items()).toEqual(['Before?', 'Old.', 'Again?', 'Same.']);
   });
 
   it("shows a divider before a new question when the head moved since the thread's last turn", async () => {

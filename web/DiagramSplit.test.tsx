@@ -91,6 +91,7 @@ const cartographer: AgentRun = {
 };
 
 let expandResult: () => Promise<Response>;
+let chatNodeIds: string[]; // the nodes the server says have a chat thread (#45)
 
 // The JSON body of a request the UI sent.
 const jsonBody = (init: RequestInit | undefined): unknown => {
@@ -109,7 +110,13 @@ function stubApi() {
         graph,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
-    if (url === '/api/sessions/1/diagram/chat/app') return Response.json({ turns: [] });
+    if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST')
+      return new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
+    if (url === '/api/sessions/1/diagram/chat') return Response.json({ nodeIds: chatNodeIds });
+    if (url === '/api/sessions/1/diagram/chat/app' && init?.method === 'DELETE')
+      return new Response(null, { status: 204 });
+    if (url === '/api/sessions/1/diagram/chat/app')
+      return Response.json({ turns: [], headSha: 'h'.repeat(40) });
     if (url.startsWith('/api/sessions/1/diff?path=')) {
       const path = decodeURIComponent(url.split('=', 2)[1] ?? '');
       return Response.json({
@@ -156,6 +163,7 @@ beforeEach(() => {
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
   expandResult = async () => new Response('not found', { status: 404 });
+  chatNodeIds = [];
 });
 
 afterEach(() => {
@@ -392,6 +400,33 @@ describe('chatting about a node (#42)', () => {
 
     await userEvent.click(within(pane).getByRole('tab', { name: 'Chat' }));
     expect(await within(pane).findByRole('textbox', { name: 'Ask about App routes' })).toBeTruthy();
+  });
+
+  it('marks the 💬 of each node that has a chat thread', async () => {
+    chatNodeIds = ['util'];
+    await showDiagram();
+    expect(
+      await screen.findByRole('button', { name: 'Chat about Util (has a conversation)' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Chat about App routes' })).toBeTruthy();
+  });
+
+  it("marks a node's 💬 after its first answer, and unmarks it after Clear", async () => {
+    await showDiagram();
+    await userEvent.click(screen.getByRole('button', { name: 'Chat about App routes' }));
+    const pane = codePane();
+    await userEvent.type(
+      await within(pane).findByRole('textbox', { name: 'Ask about App routes' }),
+      'What does it do?',
+    );
+    await userEvent.click(within(pane).getByRole('button', { name: 'Send' }));
+    expect(await within(pane).findByText('It routes.')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Chat about App routes (has a conversation)' }),
+    ).toBeTruthy();
+
+    await userEvent.click(within(pane).getByRole('button', { name: 'Clear' }));
+    expect(await screen.findByRole('button', { name: 'Chat about App routes' })).toBeTruthy();
   });
 
   it('clicking the node itself still opens its code, without a Chat tab', async () => {

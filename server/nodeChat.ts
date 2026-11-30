@@ -202,3 +202,18 @@ export function listTurns(db: Db, sessionId: number, nodeId: string): ChatTurn[]
 export function clearThread(db: Db, sessionId: number, nodeId: string): void {
   db.prepare('DELETE FROM node_chats WHERE session_id = ? AND node_id = ?').run(sessionId, nodeId);
 }
+
+// The nodes of the session's current map that have a thread (#45), in map order. Threads of
+// nodes no longer on the map (after a Cartographer re-run) are left out, not migrated.
+export function threadNodeIds(db: Db, sessionId: number): string[] {
+  const withThread = new Set(
+    db
+      .prepare<[number], { nodeId: string }>(
+        'SELECT DISTINCT node_id AS nodeId FROM node_chats WHERE session_id = ?',
+      )
+      .all(sessionId)
+      .map((r) => r.nodeId),
+  );
+  const nodes = getSessionDiagram(db, sessionId)?.graph.nodes ?? [];
+  return nodes.filter((n) => withThread.has(n.id)).map((n) => n.id);
+}

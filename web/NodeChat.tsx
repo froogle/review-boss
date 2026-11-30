@@ -16,10 +16,12 @@ export function NodeChat({
   sessionId,
   nodeId,
   label,
+  onThreadChange,
 }: {
   sessionId: number;
   nodeId: string;
   label: string;
+  onThreadChange: (has: boolean) => void; // an answer was stored (true) or the thread cleared
 }): JSX.Element {
   type Asking =
     | { kind: 'loading'; question: string; step: 'starting' | AgentStep; startedAt: number }
@@ -71,6 +73,7 @@ export function NodeChat({
           { role: 'assistant', text: answer, headSha: head },
         ]);
         setAsking(null);
+        onThreadChange(true);
       },
       (e: unknown) => {
         if (!abort.signal.aborted) setAsking({ kind: 'error', question, message: errorMessage(e) });
@@ -81,7 +84,11 @@ export function NodeChat({
   const clear = () => {
     setClearError(null);
     del(threadUrl(sessionId, nodeId)).then(
-      () => setTurns([]),
+      () => {
+        setTurns([]);
+        setAsking(null); // a failed question goes too: Clear starts over
+        onThreadChange(false);
+      },
       (e: unknown) => setClearError(errorMessage(e)),
     );
   };

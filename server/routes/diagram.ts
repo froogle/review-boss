@@ -7,6 +7,7 @@ import {
   listTurns,
   nodeChatSpec,
   saveExchange,
+  threadNodeIds,
 } from '../nodeChat';
 import { expandNode } from '../review/expand';
 import { runLabel } from '../review/runNames';
@@ -100,6 +101,18 @@ export function registerDiagramRoutes(app: FastifyInstance, ctx: RouteContext): 
       },
     },
   };
+
+  // The nodes of the current map that have a chat thread (#45); none without a map; still
+  // readable after the session is closed.
+  app.get<{ Params: { id: number } }>(
+    '/api/sessions/:id/diagram/chat',
+    { schema: idParam },
+    async (req, reply) => {
+      const session = await getSession(db, req.params.id);
+      if (!session) return reply.code(404).send({ error: 'No such session' });
+      return { nodeIds: threadNodeIds(db, session.id) };
+    },
+  );
 
   // A node's chat thread (#42), oldest turn first, and the head a new turn runs against (#44);
   // still readable after the session is closed.
