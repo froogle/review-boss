@@ -139,6 +139,8 @@ Per-repo extras: any markdown prompt file in `.pr-review/reviewers/` becomes an 
 | Cartographer             | Sonnet        |
 | Post consolidation       | Sonnet        |
 
+Every agent runs at medium effort (`--effort medium`), Haiku ones included, whichever runner starts it; the runner unsets `CLAUDE_CODE_EFFORT_LEVEL` so the shell can't override it.
+
 ### 6.3 Input to each agent (front-loaded)
 
 - PR title, description, linked issue
