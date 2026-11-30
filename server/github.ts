@@ -72,7 +72,9 @@ export interface GitHub {
   pr(repo: RepoRow, number: number): Promise<PullRequest>;
   issue(repo: RepoRow, url: string): Promise<Issue>;
   reviewComments(repo: RepoRow, number: number): Promise<GhReviewComment[]>;
-  // Throws GhPostError with gh's message when GitHub refuses the review.
+  // The login of the user gh acts as (whose reviews these are). A PR's author is PullRequest.author.
+  viewer(repo: RepoRow): Promise<string>;
+  // Throws GhPostError with GitHub's error message (else gh's) when GitHub refuses the review.
   postReview(
     repo: RepoRow,
     number: number,
@@ -113,6 +115,7 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     pr: resolved(inner.pr.bind(inner)),
     issue: resolved(inner.issue.bind(inner)),
     reviewComments: resolved(inner.reviewComments.bind(inner)),
+    viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
   };
 }
@@ -250,6 +253,24 @@ function searchTerms(f: PrFilters): string[] {
   return search;
 }
 
+// GitHub's error response, which `gh api` prints to stdout when a request fails: its message,
+// then each of errors[] (text, or an object's message). null when stdout holds no such body.
+function githubErrorDetail(e: unknown): string | null {
+  if (!(e instanceof Error && 'stdout' in e && typeof e.stdout === 'string')) return null;
+  let body: unknown;
+  try {
+    body = parseJson(e.stdout);
+  } catch {
+    return null; // not GitHub's JSON: gh's stderr says what went wrong
+  }
+  if (!isJsonObject(body) || typeof body['message'] !== 'string') return null;
+  const errors = (Array.isArray(body['errors']) ? body['errors'] : []).map((x: unknown) => {
+    if (typeof x === 'string') return x;
+    return isJsonObject(x) && typeof x['message'] === 'string' ? x['message'] : JSON.stringify(x);
+  });
+  return errors.length === 0 ? body['message'] : `${body['message']}: ${errors.join('; ')}`;
+}
+
 // The `gh` CLI adapter (spec §2: all GitHub access goes through gh). Runs in the repo's checkout.
 // Uses the row's owner/name when known (withSlugCache fills them in), else asks gh.
 export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
@@ -301,6 +322,9 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
       ]);
       return ghArray(pages).flatMap((page) => ghArray(page).map(toReviewComment));
     },
+    async viewer(repo) {
+      return ghString(ghObject(await gh(repo, ['api', 'user'])), 'login');
+    },
     async postReview(repo, number, review) {
       const endpoint = `repos/${await slug(repo)}/pulls/${number}/reviews`;
       // gh api can't take a nested array of objects as flags, so the body goes in a file.
@@ -312,6 +336,8 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
         const res = ghObject(output);
         return { id: ghNumber(res, 'id'), url: ghString(res, 'html_url') };
       } catch (e) {
+        const detail = githubErrorDetail(e);
+        if (detail !== null) throw new GhPostError(detail);
         const stderr =
           e instanceof Error && 'stderr' in e && typeof e.stderr === 'string'
             ? e.stderr.trim()

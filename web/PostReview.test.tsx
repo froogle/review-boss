@@ -15,11 +15,13 @@ const preview = {
     { path: 'src/app.ts', line: 4, endLine: 6, body: 'Extract this' },
   ],
   body: '**Comments outside the diff**',
+  ownPr: false,
 };
 
 const plain = {
   comments: [{ path: 'src/app.ts', line: 2, endLine: 2, body: 'why uppercse' }],
   body: '',
+  ownPr: false,
   agentsRunning: false,
 };
 
@@ -135,6 +137,28 @@ describe('PostReview', () => {
     expect(sentJson(callsTo(fetchMock, '/api/sessions/1/consolidated-preview')[0])).toEqual({
       polishMine: true,
     });
+  });
+
+  it("disables Approve on the viewer's own PR and says why", async () => {
+    stubApi({ consolidate: async () => Response.json({ ...preview, ownPr: true }) });
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    const approve = await screen.findByLabelText<HTMLInputElement>('Approve');
+    expect(approve.disabled).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>('Request changes').disabled).toBe(false);
+    expect(screen.getByText("GitHub doesn't allow approving your own PR")).toBeTruthy();
+  });
+
+  it("offers Approve on someone else's PR without the explanation", async () => {
+    stubApi();
+    const user = userEvent.setup();
+    render(<PostReview sessionId={1} />);
+    await user.click(screen.getByRole('button', { name: 'Post review…' }));
+
+    expect((await screen.findByLabelText<HTMLInputElement>('Approve')).disabled).toBe(false);
+    expect(screen.queryByText("GitHub doesn't allow approving your own PR")).toBeNull();
   });
 
   it('defaults to Comment and labels multi-line comments with their range', async () => {
@@ -284,7 +308,13 @@ describe('PostReview', () => {
         new Promise((resolve) => {
           fail = () =>
             resolve(
-              Response.json({ error: 'GitHub rejected the review: HTTP 422' }, { status: 502 }),
+              Response.json(
+                {
+                  error:
+                    'GitHub rejected the review: Unprocessable Entity: Review Can not approve your own pull request',
+                },
+                { status: 502 },
+              ),
             );
         }),
     });
@@ -301,7 +331,9 @@ describe('PostReview', () => {
 
     fail();
     const alert = await screen.findByRole('alert');
-    expect(alert.textContent).toMatch(/Posting failed: GitHub rejected the review: HTTP 422/);
+    expect(alert.textContent).toBe(
+      'Posting failed: GitHub rejected the review: Unprocessable Entity: Review Can not approve your own pull request',
+    );
     expect(screen.getByLabelText<HTMLTextAreaElement>('Review summary').value).toBe(
       '**Comments outside the diff** edited',
     );

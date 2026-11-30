@@ -79,7 +79,7 @@ export function ReviewPreviewForm({
         disabled={posting}
         onEdit={(i, v) => setComments((cs) => cs.map((x, j) => (j === i ? { ...x, body: v } : x)))}
       />
-      <ReviewType event={event} disabled={posting} onChange={setEvent} />
+      <ReviewType event={event} disabled={posting} ownPr={preview.ownPr} onChange={setEvent} />
       <PostActions
         posting={posting}
         error={error}
@@ -213,14 +213,16 @@ function AlreadyPosted({
   );
 }
 
-// Comment, Request changes or Approve.
+// Comment, Request changes or Approve. GitHub refuses an approve on your own PR (`ownPr`).
 function ReviewType({
   event,
   disabled,
+  ownPr,
   onChange,
 }: {
   event: ReviewEvent;
   disabled: boolean;
+  ownPr: boolean;
   onChange: (event: ReviewEvent) => void;
 }) {
   return (
@@ -233,11 +235,13 @@ function ReviewType({
             name="event"
             value={ev.value}
             checked={event === ev.value}
+            disabled={ownPr && ev.value === 'APPROVE'}
             onChange={() => onChange(ev.value)}
           />{' '}
           {ev.label}
         </label>
       ))}
+      {ownPr && <span className="muted">GitHub doesn't allow approving your own PR</span>}
     </fieldset>
   );
 }

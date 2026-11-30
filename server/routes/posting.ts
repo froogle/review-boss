@@ -6,7 +6,9 @@ import { type Draft, listDrafts } from '../drafts';
 import { GhPostError } from '../github';
 import {
   buildPreviewFromDrafts,
+  isOwnPr,
   listPostedReviews,
+  OWN_PR_APPROVE,
   postReview,
   type PreviewComment,
   previewContext,
@@ -133,6 +135,8 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       if (!another && listPostedReviews(db, session.id).length > 0) {
         return reply.code(409).send({ error: 'A review was already posted for this session' });
       }
+      if (review.event === 'APPROVE' && (await isOwnPr(postingDeps, session)))
+        return reply.code(422).send({ error: OWN_PR_APPROVE });
       try {
         return await postReview(postingDeps, session, review);
       } catch (e) {

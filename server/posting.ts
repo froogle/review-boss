@@ -21,7 +21,10 @@ export interface PreviewComment {
 export interface ReviewPreview {
   comments: PreviewComment[];
   body: string;
+  ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve
 }
+
+export const OWN_PR_APPROVE = "GitHub doesn't allow approving your own PR";
 
 export interface PostedReview {
   id: number;
@@ -35,6 +38,7 @@ export interface PostedReview {
 export interface PreviewContext {
   slug: string; // owner/name
   headSha: string;
+  ownPr: boolean;
   // Head-side contents of a file, or null when it can't be read.
   readFile: (path: string) => Promise<string | null>;
 }
@@ -114,7 +118,11 @@ export async function renderPreview(
   }
   const offDiffSection =
     offDiff.length > 0 ? ['**Comments outside the diff**', ...offDiff].join('\n\n') : '';
-  return { comments, body: [summary, offDiffSection].filter(Boolean).join('\n\n') };
+  return {
+    comments,
+    body: [summary, offDiffSection].filter(Boolean).join('\n\n'),
+    ownPr: ctx.ownPr,
+  };
 }
 
 export interface PostingDeps {
@@ -131,12 +139,29 @@ export async function previewContext(deps: PostingDeps, session: Session): Promi
   return {
     slug: await deps.github.slug(repo),
     headSha: session.headSha,
+    ownPr: await isOwnPr(deps, session),
     readFile: (path) =>
       deps.exec('git', ['show', `${session.headSha}:${path}`], { cwd: session.repo }).then(
         (r) => r.stdout,
         () => null,
       ),
   };
+}
+
+// Whether the session's PR was written by the user `gh` acts as. If either lookup fails the
+// answer is no: approving is then left to GitHub, whose error explains any refusal (#14).
+export async function isOwnPr(deps: PostingDeps, session: Session): Promise<boolean> {
+  const repo = findRepo(deps.db, session.repo);
+  if (!repo) throw new Error(`${session.repo} is not a known repo`);
+  try {
+    const [pr, viewer] = await Promise.all([
+      deps.github.pr(repo, session.prNumber),
+      deps.github.viewer(repo),
+    ]);
+    return pr.author.toLowerCase() === viewer.toLowerCase(); // logins ignore case
+  } catch {
+    return false;
+  }
 }
 
 // Posts one review as the user's `gh` identity, at the session's head SHA.

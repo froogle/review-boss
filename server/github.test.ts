@@ -204,6 +204,36 @@ describe('ghGitHub', () => {
     expect(existsSync(dir) && readdirSync(dir)).toEqual([]);
   });
 
+  it("puts GitHub's error message and errors[] from gh's stdout into the GhPostError", async () => {
+    const githubError = {
+      message: 'Unprocessable Entity',
+      errors: ['Review Can not approve your own pull request', { message: 'Second problem' }],
+      documentation_url: 'https://docs.github.com/rest/pulls/reviews',
+      status: '422',
+    };
+    const { exec } = stubExec(() =>
+      Object.assign(new Error('exit 1'), {
+        stdout: JSON.stringify(githubError),
+        stderr: 'gh: Unprocessable Entity (HTTP 422)\n',
+      }),
+    );
+    const post = ghGitHub(exec, join(tmp, 'json-error')).postReview(repo(), 7, {
+      commit_id: 'h',
+      event: 'APPROVE',
+      body: '',
+      comments: [],
+    });
+    await expect(post).rejects.toThrow(
+      'Unprocessable Entity: Review Can not approve your own pull request; Second problem',
+    );
+  });
+
+  it("learns the viewer's login from gh api user", async () => {
+    const { exec, calls } = stubExec(() => ({ login: 'me', id: 1 }));
+    expect(await ghGitHub(exec, tmp).viewer(repo())).toBe('me');
+    expect(calls).toEqual([{ args: ['api', 'user'], cwd: '/dev/widgets' }]);
+  });
+
   describe('open PRs', () => {
     const listArgs = async (filters: Parameters<ReturnType<typeof ghGitHub>['openPrs']>[1]) => {
       const { exec, calls } = stubExec(() => [ghPr]);

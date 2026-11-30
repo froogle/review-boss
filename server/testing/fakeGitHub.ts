@@ -17,6 +17,7 @@ export interface FakeGitHub extends GitHub {
   issues: Map<string, { title: string; body: string }>; // by URL
   comments: Map<number, GhReviewComment[]>; // by PR number
   posted: { number: number; review: ReviewPayload }[];
+  viewerLogin: string; // who gh acts as (default 'me'; fakePr's author is 'octocat')
   calls: { op: keyof GitHub; args: unknown[] }[];
   // Answers postReview (default: a new review id + URL), or throws to make it fail.
   postResult: (number: number) => { id: number; url: string };
@@ -46,6 +47,7 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     issues: new Map(),
     comments: new Map(),
     posted: [],
+    viewerLogin: 'me',
     calls: [],
     fail: {},
     postResult: (n) => ({
@@ -86,6 +88,10 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     async reviewComments(repo: RepoRow, number: number) {
       record('reviewComments', [repo.path, number]);
       return gh.comments.get(number) ?? [];
+    },
+    async viewer(repo: RepoRow) {
+      record('viewer', [repo.path]);
+      return gh.viewerLogin;
     },
     async postReview(repo: RepoRow, number: number, review: ReviewPayload) {
       record('postReview', [repo.path, number]);

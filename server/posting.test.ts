@@ -163,6 +163,7 @@ describe('consolidated preview', () => {
         },
       ],
       body: 'One naming issue.',
+      ownPr: false,
     });
     const { prompt, model } = spawned();
     expect(model).toBe('sonnet');
@@ -264,7 +265,7 @@ describe('consolidated preview', () => {
 
     const res = await consolidate();
 
-    expect(res.json()).toEqual({ comments: [], body: '' });
+    expect(res.json()).toEqual({ comments: [], body: '', ownPr: false });
     expect(spawn.calls).toHaveLength(0);
   });
 });
@@ -340,6 +341,21 @@ describe('review preview', () => {
   it('reports whether any agent is still running (none without agents)', async () => {
     const { preview } = await openSession();
     expect((await preview()).agentsRunning).toBe(false);
+  });
+
+  it("says whether the PR is the viewer's own, so Approve can be disabled", async () => {
+    const { preview, consolidate } = await openSession();
+    expect((await preview()).ownPr).toBe(false);
+
+    github.viewerLogin = 'octocat'; // the PR's author
+    expect((await preview()).ownPr).toBe(true);
+    expect((await consolidate()).json<ReviewPreview>().ownPr).toBe(true);
+  });
+
+  it("treats the PR as someone else's when the viewer can't be looked up", async () => {
+    const { preview } = await openSession();
+    github.fail.viewer = new Error('gh: not logged in');
+    expect((await preview()).ownPr).toBe(false);
   });
 });
 
@@ -430,6 +446,37 @@ describe('posting a review', () => {
       url: `/api/sessions/${session.id}/posted-reviews`,
     });
     expect(list.json()).toHaveLength(2);
+  });
+
+  it("refuses to approve the viewer's own PR without calling GitHub", async () => {
+    const { post } = await openSession();
+    github.viewerLogin = 'octocat'; // the PR's author
+
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+
+    expect(res.statusCode).toBe(422);
+    expect(res.json<{ error: string }>().error).toBe("GitHub doesn't allow approving your own PR");
+    expect(github.posted).toEqual([]);
+  });
+
+  it("approves someone else's PR", async () => {
+    const { post } = await openSession();
+
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+
+    expect(res.statusCode).toBe(200);
+    expect(github.posted.map((p) => p.review.event)).toEqual(['APPROVE']);
+  });
+
+  it("leaves the approve to GitHub when the viewer can't be looked up", async () => {
+    const { post } = await openSession();
+    github.viewerLogin = 'octocat';
+    github.fail.viewer = new Error('gh: not logged in');
+
+    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [] });
+
+    expect(res.statusCode).toBe(200);
+    expect(github.posted.map((p) => p.review.event)).toEqual(['APPROVE']);
   });
 
   it('rejects an unknown event without calling GitHub', async () => {
