@@ -71,6 +71,12 @@ const draftFor = (f: Finding, state: Draft['state']): Draft => ({
   anchoredSha: 'abc',
   onDiff: true,
   stale: false,
+  githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  followUp: null,
+  duplicateOf: null,
+  thread: null,
   severity: f.severity,
 });
 
@@ -124,6 +130,18 @@ describe('nodeFindings', () => {
     );
     expect(byNode.get('api')?.worst).toBe('major');
     expect(byNode.get('api')?.findings.map((f) => f.id)).toEqual([accepted.id, kept.id]);
+  });
+
+  it('leaves out findings whose draft was suppressed as a repeat (#22)', () => {
+    const kept = finding('server/app.ts', 'minor');
+    const repeat = finding('server/app.ts', 'blocker');
+    const byNode = nodeFindings(
+      [node('api', ['server/app.ts'])],
+      [run(1, 'security', [kept, repeat])],
+      [draftFor(kept, 'suggested'), draftFor(repeat, 'suppressed')],
+    );
+    expect(byNode.get('api')?.worst).toBe('minor');
+    expect(byNode.get('api')?.findings.map((f) => f.id)).toEqual([kept.id]);
   });
 
   it("uses only each agent's newest run, and ignores runs still going", () => {

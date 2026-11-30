@@ -269,6 +269,39 @@ describe('local sessions', () => {
     await app.close();
   });
 
+  it("lists only the session's own drafts as prior issues, not another local session's (#21)", async () => {
+    const spawn = fakeClaude({ events: loadTranscript('security-sample') });
+    const app = buildApp({
+      home,
+      roots: [root],
+      github: fakeGitHub(),
+      runner: createCliRunner({ spawn, userHome: '/home/user' }),
+      now: () => new Date(),
+    });
+    await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: repo } });
+    const note = (id: number, body: string) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/sessions/${id}/drafts`,
+        payload: { file: 'untracked.ts', line: 1, body },
+      });
+    const other = await createLocal(app);
+    await note(other.id, 'Note in the other local session.');
+    const session = await createLocal(app);
+    await note(session.id, 'Note in this session.');
+
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    for (let i = 0; i < 200 && spawn.calls.length === 0; i++)
+      await new Promise((r) => setTimeout(r, 10));
+
+    const prompt = spawn.calls[0]?.args[1] ?? '';
+    const prior = prompt.slice(prompt.indexOf('### Prior issues'));
+    expect(prior).toContain('- untracked.ts:1 (accepted, at');
+    expect(prior).toContain('Note in this session.');
+    expect(prompt).not.toContain('Note in the other local session.');
+    await app.close();
+  });
+
   it('Refresh snapshot picks up new edits, re-anchors drafts and flags the rest, without touching the checkout', async () => {
     const { app } = await openApp();
     const session = await createLocal(app);
@@ -361,7 +394,7 @@ describe('local sessions', () => {
     const post = await app.inject({
       method: 'POST',
       url: `/api/sessions/${id}/posted-reviews`,
-      payload: { event: 'COMMENT', body: '', comments: [] },
+      payload: { event: 'COMMENT', body: '', comments: [], summaryDraftIds: [] },
     });
     expect(post.statusCode).toBe(400);
     expect(github.calls).toEqual([]);

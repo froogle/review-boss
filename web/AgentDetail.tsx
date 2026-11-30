@@ -73,7 +73,7 @@ export function AgentDetail({
           </section>
         );
       })}
-      {run.status === 'done' && run.findings.length === 0 && (
+      {run.status === 'done' && run.findings.length === 0 && run.agentKey !== 'follow-up' && (
         <p className="empty-state">
           <strong>No findings</strong>
           {run.name} found nothing to comment on.
@@ -170,7 +170,8 @@ function Rerun({ sessionId, run }: { sessionId: number; run: AgentRun }) {
   );
 }
 
-// A decided finding (its draft accepted or discarded) rolls up to one line until opened (#41).
+// A decided finding (its draft accepted, discarded or suppressed as a repeat) rolls up to one line
+// until opened (#41, #22).
 function FindingItem({
   finding: f,
   drafts,
@@ -178,7 +179,9 @@ function FindingItem({
   finding: Finding;
   drafts?: DraftsApi | undefined;
 }): JSX.Element {
-  const draft = drafts?.drafts.find((d) => d.findingId === f.id);
+  const draft = [...(drafts?.drafts ?? []), ...(drafts?.suppressed ?? [])].find(
+    (d) => d.findingId === f.id,
+  );
   const [open, setOpen] = useState(false);
   const title = (draft && splitTitle(draft.body).title) ?? f.title;
   const decided = !!draft && isDecided(draft);

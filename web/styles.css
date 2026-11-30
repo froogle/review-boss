@@ -651,6 +651,10 @@ button.card:hover:not(:disabled) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A note on a finished run, e.g. its duplicate check failed (#22). */
+.card-sub.card-warning {
+  color: var(--status-working);
+}
 
 /* Small pill. Colour it with a status-* / sev-* / on-diff / off-diff class. */
 .badge {
@@ -2359,6 +2363,16 @@ ul.review-cards > li + li {
 .badge.origin-you {
   --c: var(--accent);
 }
+.badge.origin-follow-up {
+  --c: var(--accent);
+}
+/* A follow-up's GitHub thread, inline in its card (#23) */
+.follow-up-thread {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 2px solid var(--border);
+}
 /* Filled severity badge on cards */
 .badge.badge-solid {
   background: var(--c);
@@ -2900,6 +2914,28 @@ ul.rules-used code {
   color: var(--text-muted);
 }
 .rerun-dialog h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-strong);
+}
+/* Posting a review (#15): a large native modal <dialog>, centred over the whole app. */
+.post-dialog {
+  width: min(960px, 92vw);
+  max-height: 90vh;
+  overflow: auto;
+  padding: var(--sp-4);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 35%, transparent);
+}
+.post-dialog:not([open]) {
+  display: none; /* .stack's display would otherwise show it closed, until it unmounts */
+}
+.post-dialog::backdrop {
+  background: color-mix(in srgb, var(--shadow) 45%, transparent);
+}
+.post-dialog h3 {
   margin: 0;
   font-size: var(--fs-md);
   color: var(--text-strong);

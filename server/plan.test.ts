@@ -108,7 +108,7 @@ describe('reviewPlan', () => {
     const calls = github.calls.slice(before);
     expect(ops(calls, 'pr')).toBe(1);
     expect(ops(calls, 'issue')).toBe(1);
-    expect(ops(calls, 'reviewComments')).toBe(1);
+    expect(ops(calls, 'reviewThreads')).toBe(1);
     expect(
       briefs.every((b) => b.prompt.includes('### Title\nChange') && b.prompt.includes('#3 Bug')),
     ).toBe(true);
@@ -162,6 +162,6 @@ describe('POST /api/sessions/:id/review', () => {
     }
     const calls = github.calls.slice(before);
     expect(ops(calls, 'pr')).toBe(1);
-    expect(ops(calls, 'reviewComments')).toBe(1);
+    expect(ops(calls, 'reviewThreads')).toBe(1);
   });
 });

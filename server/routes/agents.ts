@@ -23,7 +23,8 @@ export interface SessionConfig {
 export function registerAgentRoutes(app: FastifyInstance, ctx: RouteContext): void {
   const { db, agentRuns, sessions, terminals, runnerFallback, openStreams } = ctx;
 
-  // Starts every reviewer that isn't already running, plus the Cartographer.
+  // Starts every reviewer that isn't already running, plus the Cartographer, then the follow-up
+  // agent if there's pushback (#23).
   app.post<{ Params: { id: number } }>(
     '/api/sessions/:id/review',
     { schema: idParam },
@@ -39,6 +40,7 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: RouteContext): vo
           if (!(e instanceof ActiveRunError)) throw e;
         }
       }
+      void agentRuns.startFollowUp(p);
       return started;
     },
   );
@@ -59,7 +61,9 @@ export function registerAgentRoutes(app: FastifyInstance, ctx: RouteContext): vo
         return reply.code(409).send({ error: 'Agents are still running; wait for them to finish' });
       const p = await reviewPlan(ctx, session);
       const regenerateBaseMap = req.body?.regenerateBaseMap === true;
-      return p.agents.map((r) => agentRuns.start(p, r, { regenerateBaseMap }));
+      const started = p.agents.map((r) => agentRuns.start(p, r, { regenerateBaseMap }));
+      void agentRuns.startFollowUp(p); // on pushback (#23)
+      return started;
     },
   );
 

@@ -271,6 +271,9 @@ describe('buildPrompt rules section', () => {
     linkedIssues: [],
     diff,
     threads: [],
+    priorDrafts: [],
+    restoredDrafts: [],
+    pushback: { threads: [] },
     rules,
   });
   const rulesPart = (p: string) => p.slice(0, p.indexOf('<untrusted-pr-content>'));

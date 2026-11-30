@@ -38,27 +38,58 @@ export interface Issue {
   body: string;
 }
 
-// A review comment as GitHub's REST API returns it (pulls/<n>/comments).
-export interface GhReviewComment {
-  id: number;
-  in_reply_to_id?: number | null;
+// A review thread as GitHub's GraphQL API returns it (#23). Ids are text: the thread's node id,
+// and each comment's fullDatabaseId (the REST id, 64-bit), which never passes through a JS number.
+export interface GhReviewThread {
+  nodeId: string; // PRRT_…: what a reply is added to
+  resolved: boolean;
+  outdated: boolean; // GitHub no longer maps it to the diff
+  fileLevel: boolean; // a comment on the whole file: no line at all
   path: string;
-  line: number | null;
-  start_line: number | null;
+  line: number | null; // null when outdated or file-level
+  startLine: number | null;
+  originalLine: number | null;
+  originalStartLine: number | null;
   side: 'LEFT' | 'RIGHT';
-  original_line: number;
-  user: { login: string } | null;
+  comments: GhThreadComment[]; // published ones only, oldest first
+}
+export interface GhThreadComment {
+  id: string;
+  author: string | null; // null: a deleted user
   body: string;
-  created_at: string;
-  html_url: string;
+  createdAt: string; // when it was published
+  url: string;
 }
 
-// A review to post, in GitHub's pulls/<n>/reviews shape.
+// A review to post at `commitSha`. Each inline comment is a thread on head-side lines
+// startLine..line (startLine === line for one line).
+export interface ReviewThreadInput {
+  path: string;
+  startLine: number;
+  line: number;
+  body: string;
+}
+// A reply in an existing thread (a follow-up, #24), by the thread's node id (PRRT_…).
+export interface ReviewReplyInput {
+  threadNodeId: string;
+  body: string;
+}
 export interface ReviewPayload {
-  commit_id: string;
+  commitSha: string;
   event: string;
   body: string;
-  comments: Record<string, unknown>[];
+  threads: ReviewThreadInput[];
+  replies: ReviewReplyInput[];
+}
+
+// A posted review. Ids are GitHub's fullDatabaseId (the REST id): a 64-bit number that GraphQL
+// sends as text, kept as text. `comments`: each thread's comment, and `replies`: each reply, in
+// the payload's order.
+export interface PostedReviewIds {
+  id: string;
+  url: string;
+  comments: { id: string }[];
+  replies: { id: string }[];
 }
 
 export class GhPostError extends Error {}
@@ -71,13 +102,13 @@ export interface GitHub {
   openPrs(repo: RepoRow, filters?: PrFilters): Promise<PrSummary[]>;
   pr(repo: RepoRow, number: number): Promise<PullRequest>;
   issue(repo: RepoRow, url: string): Promise<Issue>;
-  reviewComments(repo: RepoRow, number: number): Promise<GhReviewComment[]>;
-  // Throws GhPostError with gh's message when GitHub refuses the review.
-  postReview(
-    repo: RepoRow,
-    number: number,
-    review: ReviewPayload,
-  ): Promise<{ id: number; url: string }>;
+  // Every review thread on the PR, with all of its comments.
+  reviewThreads(repo: RepoRow, number: number): Promise<GhReviewThread[]>;
+  // The login of the user gh acts as (whose reviews these are). A PR's author is PullRequest.author.
+  viewer(repo: RepoRow): Promise<string>;
+  // Posts one pending review, adds its threads and replies, then submits it (ADR 0003). Throws GhPostError
+  // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
+  postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -112,7 +143,8 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     openPrs: resolved(inner.openPrs.bind(inner)),
     pr: resolved(inner.pr.bind(inner)),
     issue: resolved(inner.issue.bind(inner)),
-    reviewComments: resolved(inner.reviewComments.bind(inner)),
+    reviewThreads: resolved(inner.reviewThreads.bind(inner)),
+    viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
   };
 }
@@ -123,6 +155,10 @@ const PR_FIELDS = 'number,title,author,additions,deletions,changedFiles,isDraft'
 function ghObject(value: unknown): JsonObject {
   if (!isJsonObject(value)) throw new TypeError('Unexpected output from gh: expected an object');
   return value;
+}
+// The object at o.k1.k2…
+function ghPath(o: JsonObject, ...keys: string[]): JsonObject {
+  return keys.reduce((value, key) => ghObject(value[key]), o);
 }
 function ghArray(value: unknown): unknown[] {
   if (!Array.isArray(value)) throw new TypeError('Unexpected output from gh: expected an array');
@@ -177,32 +213,6 @@ const toPullRequest = (value: unknown): PullRequest => {
   };
 };
 
-// A number field GitHub's REST API may send as null.
-function ghNullableNumber(o: JsonObject, key: string): number | null {
-  return o[key] === null ? null : ghNumber(o, key);
-}
-
-const toReviewComment = (value: unknown): GhReviewComment => {
-  const c = ghObject(value);
-  const side = c['side'];
-  if (side !== 'LEFT' && side !== 'RIGHT')
-    throw new TypeError('Unexpected output from gh: side is not LEFT or RIGHT');
-  const user = c['user'];
-  return {
-    id: ghNumber(c, 'id'),
-    ...('in_reply_to_id' in c && { in_reply_to_id: ghNullableNumber(c, 'in_reply_to_id') }),
-    path: ghString(c, 'path'),
-    line: ghNullableNumber(c, 'line'),
-    start_line: ghNullableNumber(c, 'start_line'),
-    side,
-    original_line: ghNumber(c, 'original_line'),
-    user: user === null ? null : { login: ghString(ghObject(user), 'login') },
-    body: ghString(c, 'body'),
-    created_at: ghString(c, 'created_at'),
-    html_url: ghString(c, 'html_url'),
-  };
-};
-
 // Filters for the open-PR list (#37). The route validates them; `q` is the only free text.
 export interface PrFilters {
   mine?: boolean | undefined;
@@ -250,11 +260,270 @@ function searchTerms(f: PrFilters): string[] {
   return search;
 }
 
+// GitHub's error response, which `gh api` prints to stdout when a request fails: its message,
+// then each of errors[] (text, or an object's message). null when stdout holds no such body.
+function githubErrorDetail(e: unknown): string | null {
+  if (!(e instanceof Error && 'stdout' in e && typeof e.stdout === 'string')) return null;
+  let body: unknown;
+  try {
+    body = parseJson(e.stdout);
+  } catch {
+    return null; // not GitHub's JSON: gh's stderr says what went wrong
+  }
+  if (!isJsonObject(body)) return null;
+  const errors = (Array.isArray(body['errors']) ? body['errors'] : []).map((x: unknown) => {
+    if (typeof x === 'string') return x;
+    return isJsonObject(x) && typeof x['message'] === 'string' ? x['message'] : JSON.stringify(x);
+  });
+  const message = body['message'];
+  // A GraphQL error body has only errors[]; a REST one has a message and maybe errors[].
+  if (typeof message !== 'string') return errors.length === 0 ? null : errors.join('; ');
+  return errors.length === 0 ? message : `${message}: ${errors.join('; ')}`;
+}
+
+// What a failed gh call says: GitHub's error from stdout, else gh's stderr, else the error.
+function ghErrorText(e: unknown): string {
+  const detail = githubErrorDetail(e);
+  if (detail !== null) return detail;
+  const stderr =
+    e instanceof Error && 'stderr' in e && typeof e.stderr === 'string' ? e.stderr.trim() : '';
+  return stderr === '' ? errorMessage(e) : stderr;
+}
+
+// One GraphQL request; resolves to its `data`.
+type GraphQl = (query: string, variables: JsonObject) => Promise<JsonObject>;
+
+const COMMENT_FIELDS =
+  'pageInfo { hasNextPage endCursor } nodes { fullDatabaseId author { login } body createdAt publishedAt state url }';
+const REVIEW_THREADS = `query ReviewThreads($owner: String!, $name: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    reviewThreads(first: 50, after: $after) { pageInfo { hasNextPage endCursor }
+      nodes { id isResolved isOutdated subjectType path line startLine originalLine originalStartLine diffSide
+        comments(first: 100) { ${COMMENT_FIELDS} } } } } }
+}`;
+const THREAD_COMMENTS = `query ThreadComments($id: ID!, $after: String) {
+  node(id: $id) { ... on PullRequestReviewThread { comments(first: 100, after: $after) { ${COMMENT_FIELDS} } } }
+}`;
+
+// A connection's nodes, and the cursor of its next page (null on the last: GitHub sends no cursor
+// on an empty page).
+function ghPage(connection: JsonObject): { nodes: unknown[]; next: string | null } {
+  const info = ghObject(connection['pageInfo']);
+  return {
+    nodes: ghArray(connection['nodes']),
+    next: info['hasNextPage'] === true ? ghString(info, 'endCursor') : null,
+  };
+}
+
+function ghNullableNumber(o: JsonObject, key: string): number | null {
+  return o[key] === null ? null : ghNumber(o, key);
+}
+
+function ghBoolean(o: JsonObject, key: string): boolean {
+  const value = o[key];
+  if (typeof value !== 'boolean')
+    throw new TypeError(`Unexpected output from gh: ${key} is not true or false`);
+  return value;
+}
+
+// One comment, or null while it is pending: in the viewer's own unsubmitted review, so not on
+// the PR for anyone else. A comment added to a pending review and submitted later counts from when
+// it was published (createdAt is when it was added).
+const toThreadComment = (value: unknown): GhThreadComment | null => {
+  const c = ghObject(value);
+  if (ghString(c, 'state') === 'PENDING') return null;
+  const author = c['author'];
+  const published = c['publishedAt'];
+  return {
+    id: ghString(c, 'fullDatabaseId'),
+    author: author === null ? null : ghString(ghObject(author), 'login'),
+    body: ghString(c, 'body'),
+    createdAt: typeof published === 'string' ? published : ghString(c, 'createdAt'),
+    url: ghString(c, 'url'),
+  };
+};
+
+// Ids are 64-bit integers as text: compare them as numbers without a JS number.
+const byId = (a: string, b: string): number =>
+  a.length === b.length ? a.localeCompare(b) : a.length - b.length;
+// Oldest first: by publish time (ISO 8601, so text order), then by id.
+const byTime = (a: GhThreadComment, b: GhThreadComment): number =>
+  a.createdAt === b.createdAt ? byId(a.id, b.id) : a.createdAt.localeCompare(b.createdAt);
+
+function publishedComments(nodes: unknown[]): GhThreadComment[] {
+  return nodes.map(toThreadComment).filter((c) => c !== null);
+}
+
+// One thread; its comments past the first page are read with `more`.
+async function toReviewThread(
+  value: unknown,
+  more: (nodeId: string, after: string) => Promise<JsonObject>,
+): Promise<GhReviewThread> {
+  const t = ghObject(value);
+  const side = t['diffSide'];
+  if (side !== 'LEFT' && side !== 'RIGHT')
+    throw new TypeError('Unexpected output from gh: diffSide is not LEFT or RIGHT');
+  const nodeId = ghString(t, 'id');
+  let page = ghPage(ghObject(t['comments']));
+  const comments = publishedComments(page.nodes);
+  while (page.next !== null) {
+    page = ghPage(await more(nodeId, page.next));
+    comments.push(...publishedComments(page.nodes));
+  }
+  return {
+    nodeId,
+    resolved: ghBoolean(t, 'isResolved'),
+    outdated: ghBoolean(t, 'isOutdated'),
+    fileLevel: ghString(t, 'subjectType') === 'FILE',
+    path: ghString(t, 'path'),
+    line: ghNullableNumber(t, 'line'),
+    startLine: ghNullableNumber(t, 'startLine'),
+    originalLine: ghNullableNumber(t, 'originalLine'),
+    originalStartLine: ghNullableNumber(t, 'originalStartLine'),
+    side,
+    comments: comments.toSorted(byTime),
+  };
+}
+
+// Every review thread of a PR, page by page (gh's --paginate follows only one cursor), and every
+// page of each thread's comments: pushback depends on a thread's newest comment.
+async function readReviewThreads(
+  graphql: GraphQl,
+  slug: string,
+  number: number,
+): Promise<GhReviewThread[]> {
+  const [owner, name] = slug.split('/', 2);
+  const more = async (id: string, after: string) =>
+    ghObject(ghPath(await graphql(THREAD_COMMENTS, { id, after }), 'node')['comments']);
+  const threads: GhReviewThread[] = [];
+  let after: string | null = null;
+  do {
+    const data = await graphql(REVIEW_THREADS, { owner, name, number, after });
+    const page = ghPage(ghPath(data, 'repository', 'pullRequest', 'reviewThreads'));
+    for (const node of page.nodes) {
+      const thread = await toReviewThread(node, more);
+      if (thread.comments.length > 0) threads.push(thread); // all pending: not on the PR yet
+    }
+    after = page.next;
+  } while (after !== null);
+  return threads;
+}
+
+const PULL_REQUEST_ID = `query PullRequestId($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } }
+}`;
+const CREATE_REVIEW = `mutation CreateReview($input: AddPullRequestReviewInput!) {
+  addPullRequestReview(input: $input) { pullRequestReview { id } }
+}`;
+const ADD_THREAD = `mutation AddThread($input: AddPullRequestReviewThreadInput!) {
+  addPullRequestReviewThread(input: $input) { thread { comments(first: 1) { nodes { fullDatabaseId } } } }
+}`;
+const ADD_REPLY = `mutation AddReply($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId } }
+}`;
+const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
+  submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
+}`;
+const DELETE_REVIEW = `mutation DeleteReview($input: DeletePullRequestReviewInput!) {
+  deletePullRequestReview(input: $input) { clientMutationId }
+}`;
+
+const threadInput = (pullRequestReviewId: string, t: ReviewThreadInput) => ({
+  pullRequestReviewId,
+  path: t.path,
+  line: t.line,
+  side: 'RIGHT',
+  ...(t.startLine !== t.line && { startLine: t.startLine, startSide: 'RIGHT' }),
+  body: t.body,
+});
+
+// Posting as a pending review (ADR 0003): create it with no event (so it stays pending), add each
+// thread in order, then each reply in its existing thread (a reply publishes with the review),
+// then submit it with the event and body. Threads are never resolved. Only a review this call created is
+// ever deleted: if the user already has a pending review on the PR, the create fails and theirs
+// stays as it is.
+async function postPendingReview(
+  graphql: GraphQl,
+  slug: string,
+  number: number,
+  review: ReviewPayload,
+): Promise<PostedReviewIds> {
+  const [owner, name] = slug.split('/', 2);
+  let created: JsonObject;
+  try {
+    const found = await graphql(PULL_REQUEST_ID, { owner, name, number });
+    const pullRequestId = ghString(ghPath(found, 'repository', 'pullRequest'), 'id');
+    created = await graphql(CREATE_REVIEW, {
+      input: { pullRequestId, commitOID: review.commitSha },
+    });
+  } catch (e) {
+    throw new GhPostError(ghErrorText(e));
+  }
+  let reviewId: string;
+  try {
+    reviewId = ghString(ghPath(created, 'addPullRequestReview', 'pullRequestReview'), 'id');
+  } catch (e) {
+    throw new GhPostError(`${errorMessage(e)} (a pending review may have been left on GitHub)`);
+  }
+  try {
+    const comments: { id: string }[] = [];
+    for (const thread of review.threads) {
+      // One at a time: the ids come back in order, and the first failure stops the post.
+      const added = await graphql(ADD_THREAD, { input: threadInput(reviewId, thread) });
+      const nodes = ghPath(added, 'addPullRequestReviewThread', 'thread', 'comments')['nodes'];
+      const first = ghObject(ghArray(nodes)[0]);
+      comments.push({ id: ghString(first, 'fullDatabaseId') });
+    }
+    const replies: { id: string }[] = [];
+    for (const { threadNodeId, body } of review.replies) {
+      const added = await graphql(ADD_REPLY, {
+        input: { pullRequestReviewId: reviewId, pullRequestReviewThreadId: threadNodeId, body },
+      });
+      const comment = ghPath(added, 'addPullRequestReviewThreadReply', 'comment');
+      replies.push({ id: ghString(comment, 'fullDatabaseId') });
+    }
+    const submitted = await graphql(SUBMIT_REVIEW, {
+      input: { pullRequestReviewId: reviewId, event: review.event, body: review.body },
+    });
+    const posted = ghPath(submitted, 'submitPullRequestReview', 'pullRequestReview');
+    return {
+      id: ghString(posted, 'fullDatabaseId'),
+      url: ghString(posted, 'url'),
+      comments,
+      replies,
+    };
+  } catch (e) {
+    const message = ghErrorText(e);
+    try {
+      await graphql(DELETE_REVIEW, { input: { pullRequestReviewId: reviewId } });
+    } catch (deleteError) {
+      throw new GhPostError(
+        `${message} (the review could not be removed and may still be on GitHub, pending or submitted: ${ghErrorText(deleteError)})`,
+      );
+    }
+    throw new GhPostError(message);
+  }
+}
+
 // The `gh` CLI adapter (spec §2: all GitHub access goes through gh). Runs in the repo's checkout.
 // Uses the row's owner/name when known (withSlugCache fills them in), else asks gh.
 export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
   const gh = async (repo: RepoRow, args: string[]): Promise<unknown> =>
     parseJson((await exec('gh', args, { cwd: repo.path })).stdout);
+  // Each request goes in a file, so user text (bodies, paths) never passes through gh's flag
+  // parsing (`-F` reads `@x` as a file) or the command line.
+  const graphql =
+    (repo: RepoRow): GraphQl =>
+    async (query, variables) => {
+      await mkdir(tmpDir, { recursive: true });
+      const input = join(tmpDir, `graphql-${randomUUID()}.json`);
+      await writeFile(input, JSON.stringify({ query, variables }));
+      try {
+        return ghPath(ghObject(await gh(repo, ['api', 'graphql', '--input', input])), 'data');
+      } finally {
+        await rm(input, { force: true });
+      }
+    };
   const slug = async (repo: RepoRow) => {
     if (hasSlug(repo)) return `${repo.owner}/${repo.name}`;
     const r = ghObject(await gh(repo, ['repo', 'view', '--json', 'owner,name']));
@@ -292,34 +561,19 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
       const i = ghObject(await gh(repo, ['issue', 'view', url, '--json', 'title,body']));
       return { title: ghString(i, 'title'), body: ghBody(i) };
     },
-    async reviewComments(repo, number) {
-      const pages = await gh(repo, [
-        'api',
-        '--paginate',
-        '--slurp',
-        `repos/${await slug(repo)}/pulls/${number}/comments`,
-      ]);
-      return ghArray(pages).flatMap((page) => ghArray(page).map(toReviewComment));
+    async reviewThreads(repo, number) {
+      try {
+        return await readReviewThreads(graphql(repo), await slug(repo), number);
+      } catch (e) {
+        if (e instanceof TypeError) throw e;
+        throw new Error(ghErrorText(e), { cause: e });
+      }
+    },
+    async viewer(repo) {
+      return ghString(ghObject(await gh(repo, ['api', 'user'])), 'login');
     },
     async postReview(repo, number, review) {
-      const endpoint = `repos/${await slug(repo)}/pulls/${number}/reviews`;
-      // gh api can't take a nested array of objects as flags, so the body goes in a file.
-      await mkdir(tmpDir, { recursive: true });
-      const input = join(tmpDir, `review-${randomUUID()}.json`);
-      await writeFile(input, JSON.stringify(review));
-      try {
-        const output = await gh(repo, ['api', '--method', 'POST', endpoint, '--input', input]);
-        const res = ghObject(output);
-        return { id: ghNumber(res, 'id'), url: ghString(res, 'html_url') };
-      } catch (e) {
-        const stderr =
-          e instanceof Error && 'stderr' in e && typeof e.stderr === 'string'
-            ? e.stderr.trim()
-            : '';
-        throw new GhPostError(stderr === '' ? errorMessage(e) : stderr);
-      } finally {
-        await rm(input, { force: true });
-      }
+      return postPendingReview(graphql(repo), await slug(repo), number, review);
     },
   };
 }

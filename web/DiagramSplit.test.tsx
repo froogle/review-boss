@@ -138,6 +138,7 @@ function stubApi() {
         suggestedFix: null,
         anchoredSha: 'h'.repeat(40),
         onDiff: false,
+        followUp: null,
         ...body,
       });
     }

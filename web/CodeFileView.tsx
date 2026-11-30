@@ -204,7 +204,7 @@ function useFileThreads(
     const mine = diff
       ? visibleThreads(
           { mode, hidden },
-          threads.filter((t) => t.path === path),
+          threads.filter((t) => t.path === path && !t.fileLevel), // a file-level thread has no line (#23)
         )
       : [];
     return [mine.filter((t) => !t.outdated), mine.filter((t) => t.outdated)];

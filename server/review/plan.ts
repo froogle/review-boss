@@ -1,7 +1,9 @@
 import type { AgentSpec } from '../agents/runner';
 import type { Db } from '../db';
+import type { Draft } from '../drafts';
 import type { Exec } from '../exec';
 import type { GitHub } from '../github';
+import type { ReviewThread } from '../reviewThreads';
 import { reviewSubject, type Session } from '../session';
 import {
   CARTOGRAPHER,
@@ -17,17 +19,26 @@ import {
   readRepoConfig,
   type ReviewerConfig,
 } from './config';
-import { buildPrompt, gatherContext, type ReviewContext } from './context';
+import { buildPrompt, gatherContext, type PushbackCheck, type ReviewContext } from './context';
 import type { DiagramOutput } from './diagram';
 import { discoverExtraReviewers, extraReviewerFile } from './extraReviewers';
+import {
+  FOLLOW_UP,
+  type FollowUpAgent,
+  type FollowUpOutput,
+  followUpPrompt,
+  followUpSpec,
+  isFollowUpAgent,
+} from './followUp';
 import { deleteOverride, OverrideError, readOverride, saveOverride } from './promptOverrides';
+import type { Pushback } from './pushback';
 import { type Reviewer, REVIEWERS, reviewerSpec, type ReviewResult } from './reviewers';
 import type { ReviewerRules } from './rules';
 
-export type Agent = Reviewer | Cartographer;
+export type Agent = Reviewer | Cartographer | FollowUpAgent;
 
 // The agents every repo has; an extra reviewer may not take their keys.
-export const BUILT_IN_AGENTS: Agent[] = [...REVIEWERS, CARTOGRAPHER];
+export const BUILT_IN_AGENTS: Agent[] = [...REVIEWERS, CARTOGRAPHER, FOLLOW_UP];
 
 // Whether `agent` is built in, so can have a prompt override. By key: extra reviewers can't take
 // a built-in key.
@@ -39,20 +50,37 @@ export interface Brief<T> {
   config: ReviewerConfig | undefined; // the agent's entry in the repo config
   spec: AgentSpec<T>; // with that entry applied
   prompt: string;
+  // The PR history as it stood before the run (#22): what the matching agent checks findings against.
+  prior: PriorIssues;
+}
+
+// What a follow-up run is started with (#23): its brief and the threads it answers.
+export type FollowUpBrief = Brief<FollowUpOutput> & { pushback: Pushback[] };
+
+// Prior issues (#21) and the drafts the user restored from suppressed (#22).
+export interface PriorIssues {
+  drafts: Draft[];
+  threads: ReviewThread[];
+  restored: Draft[];
 }
 
 // A review of a session at its base..head: the agents that apply, the repo config, and the
 // review context, gathered once on the first brief and shared by every agent briefed after it.
 export interface ReviewPlan {
   session: Session;
-  agents: Agent[]; // sidebar order: built-in reviewers, extra reviewers, Cartographer
+  agents: Agent[]; // started by every Run review: built-in reviewers, extra reviewers, Cartographer
+  // Any of those, or the follow-up agent (#23), which a Run review starts only on pushback.
   agent(key: string): Agent | undefined;
   config: ParsedConfig; // `error` is shown in the UI, and every brief fails with it
   reviewerErrors: string[]; // .pr-review/reviewers/ files that could not become a reviewer
   // Throws ConfigError for an invalid config.
   brief(agent: Reviewer): Promise<Brief<ReviewResult>>;
   brief(agent: Cartographer): Promise<Brief<DiagramOutput>>;
-  brief(agent: Agent): Promise<Brief<ReviewResult> | Brief<DiagramOutput>>;
+  brief(agent: FollowUpAgent): Promise<FollowUpBrief>;
+  brief(agent: Agent): Promise<Brief<ReviewResult> | Brief<DiagramOutput> | FollowUpBrief>;
+  // The threads with pushback (#23), from the context every brief shares. Rejects as the context
+  // does (an invalid config, a failure to gather it).
+  pushback(): Promise<PushbackCheck>;
   // The agent's system prompt as its brief would have it; undefined for an unknown agent. Throws
   // ConfigError for an invalid config.
   promptView(key: string): PromptView | undefined;
@@ -95,10 +123,11 @@ export async function reviewPlan(
     await readRepoConfig(deps.exec, session.repo, session.baseSha),
     agents.map((a) => a.key),
   );
-  const agentOf = (key: string) => agents.find((a) => a.key === key);
+  const agentOf = (key: string) => [...agents, FOLLOW_UP].find((a) => a.key === key);
   // An agent's spec with its repo config entry applied: what its runs are started with.
-  const specOf = (agent: Agent): AgentSpec<ReviewResult | DiagramOutput> => {
+  const specOf = (agent: Agent): AgentSpec<ReviewResult | DiagramOutput | FollowUpOutput> => {
     if (!config.ok) throw new ConfigError(config.error);
+    if (isFollowUpAgent(agent)) return followUpSpec(agent); // not in the repo config
     const spec = 'focus' in agent ? reviewerSpec(agent) : cartographerSpec(agent);
     return applyAgentConfig<ReviewResult | DiagramOutput>(spec, config.config.reviewers[agent.key]);
   };
@@ -112,13 +141,39 @@ export async function reviewPlan(
       : { agent: editablePart(agent).replaced(override), overridden: true };
   };
   let context: Promise<ReviewContext> | undefined;
-  function brief(agent: Reviewer): Promise<Brief<ReviewResult>>;
-  function brief(agent: Cartographer): Promise<Brief<DiagramOutput>>;
-  function brief(agent: Agent): Promise<Brief<ReviewResult> | Brief<DiagramOutput>>;
-  async function brief(agent: Agent): Promise<Brief<ReviewResult | DiagramOutput>> {
+  const gathered = () => {
     if (!config.ok) throw new ConfigError(config.error);
     context ??= gatherContext(deps, session, config.config);
-    const ctx = await context;
+    return context;
+  };
+  // A head file's contents, or null when it isn't there (read in the main repo, as diffs are).
+  const readHead = (path: string) =>
+    deps.exec('git', ['show', `${session.headSha}:${path}`], { cwd: session.repo }).then(
+      (r) => r.stdout,
+      () => null,
+    );
+  function brief(agent: Reviewer): Promise<Brief<ReviewResult>>;
+  function brief(agent: Cartographer): Promise<Brief<DiagramOutput>>;
+  function brief(agent: FollowUpAgent): Promise<FollowUpBrief>;
+  function brief(agent: Agent): Promise<Brief<ReviewResult> | Brief<DiagramOutput> | FollowUpBrief>;
+  async function brief(
+    agent: Agent,
+  ): Promise<Brief<ReviewResult | DiagramOutput | FollowUpOutput> | FollowUpBrief> {
+    const ctx = await gathered();
+    if (!config.ok) throw new ConfigError(config.error); // (gathered() has checked it)
+    if (isFollowUpAgent(agent)) {
+      if ('error' in ctx.pushback)
+        throw new Error(`Could not check review threads for pushback: ${ctx.pushback.error}`);
+      const pushback = ctx.pushback.threads;
+      return {
+        rules: ctx.rules.forReviewer(agent.key),
+        config: undefined,
+        spec: followUpSpec({ ...agent, guidance: editablePart(started(agent).agent).text }),
+        prompt: await followUpPrompt(ctx, session, pushback, readHead),
+        prior: { drafts: [], threads: [], restored: [] },
+        pushback,
+      };
+    }
     // The Cartographer's prompt starts with its own task; a reviewer's with the default one.
     const task =
       agent.key === CARTOGRAPHER.key ? cartographerTask(reviewSubject(session)) : undefined;
@@ -127,6 +182,7 @@ export async function reviewPlan(
       config: config.config.reviewers[agent.key],
       spec: specOf(started(agent).agent),
       prompt: buildPrompt(ctx, session, agent.key, task),
+      prior: { drafts: ctx.priorDrafts, threads: ctx.threads, restored: ctx.restoredDrafts },
     };
   }
   function promptView(key: string): PromptView | undefined {
@@ -154,6 +210,7 @@ export async function reviewPlan(
     config,
     reviewerErrors: extras.errors,
     brief,
+    pushback: async () => (await gathered()).pushback,
     promptView,
     savePrompt: (key, text, now) =>
       changePrompt(key, () => saveOverride(deps.db, session.repo, key, text, now)),

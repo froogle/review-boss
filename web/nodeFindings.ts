@@ -18,7 +18,8 @@ const norm = (path: string) => path.replaceAll('\\', '/').replace(/^(\.\/|\/)+/,
 
 // Which review findings land on which diagram node (spec §7): a finding belongs to every node
 // whose `files` lists its file. Only each agent's newest finished run counts, minus findings
-// whose suggested draft the user discarded. Nodes without findings are left out.
+// whose suggested draft the user discarded or that were suppressed as repeats (#22). Nodes
+// without findings are left out.
 export function nodeFindings(
   nodes: DiagramNode[],
   runs: AgentRun[],
@@ -26,13 +27,17 @@ export function nodeFindings(
 ): Map<string, NodeFindings> {
   const newest = new Map<string, AgentRun>();
   for (const r of runs) if ((newest.get(r.agentKey)?.id ?? -1) < r.id) newest.set(r.agentKey, r);
-  const discarded = new Set(drafts.filter((d) => d.state === 'discarded').map((d) => d.findingId));
+  const hidden = new Set(
+    drafts
+      .filter((d) => d.state === 'discarded' || d.state === 'suppressed')
+      .map((d) => d.findingId),
+  );
 
   const byFile = new Map<string, NodeFinding[]>();
   for (const r of newest.values()) {
     if (r.status !== 'done') continue;
     for (const f of r.findings) {
-      if (discarded.has(f.id)) continue;
+      if (hidden.has(f.id)) continue;
       const file = norm(f.file);
       byFile.set(file, [...(byFile.get(file) ?? []), { ...f, file, agentName: r.name }]);
     }

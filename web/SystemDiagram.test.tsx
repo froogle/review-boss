@@ -286,6 +286,12 @@ describe('SystemDiagram', () => {
       anchoredSha: 'h'.repeat(40),
       onDiff: true,
       stale: false,
+      githubCommentId: null,
+      duplicateOfDraftId: null,
+      duplicateOfThreadId: null,
+      followUp: null,
+      duplicateOf: null,
+      thread: null,
     });
 
     it("marks a node with its worst severity and a count per severity, keeping 'changed' visible", async () => {
@@ -378,6 +384,22 @@ describe('SystemDiagram', () => {
       fireEvent.click(badges('Fastify routes'));
       fireEvent.pointerDown(query('.react-flow__pane'));
       expect(list('Fastify routes')).toBeNull();
+    });
+
+    it('leaves Esc to a modal that is open, keeping its findings list (#15)', async () => {
+      render(<SystemDiagram sessionId={1} />);
+      events().emit('runs', [cartographer, reviewed]);
+      await screen.findByText('Fastify routes', {}, { timeout: 5000 });
+      fireEvent.click(within(node('Fastify routes')).getByRole('button', { name: /findings?:/ }));
+      const modal = document.createElement('dialog');
+      document.body.append(modal);
+      modal.showModal(); // e.g. posting the review
+
+      const handled = !fireEvent.keyDown(window, { key: 'Escape' });
+
+      expect(handled).toBe(false); // the modal's Esc
+      expect(screen.getByRole('list', { name: 'Findings in Fastify routes' })).toBeTruthy();
+      modal.remove();
     });
 
     it('updates live as reviewers finish and drafts are discarded', async () => {

@@ -8,14 +8,14 @@ export const THREAD_MODES: ThreadMode[] = ['all', 'collapsed', 'hidden'];
 
 export interface ThreadDisplayState {
   mode: ThreadMode;
-  toggled: ReadonlySet<number>; // threads opened (or, in "all", closed) against the mode
-  hidden: ReadonlySet<number>;
+  toggled: ReadonlySet<string>; // threads opened (or, in "all", closed) against the mode
+  hidden: ReadonlySet<string>;
 }
 
 export type ThreadDisplayAction =
   | { type: 'mode'; mode: ThreadMode }
-  | { type: 'toggle'; id: number }
-  | { type: 'hide'; id: number };
+  | { type: 'toggle'; id: string }
+  | { type: 'hide'; id: string };
 
 export function initialThreadDisplay(mode: ThreadMode): ThreadDisplayState {
   return { mode, toggled: new Set(), hidden: new Set() };
@@ -32,11 +32,11 @@ export function threadDisplayReducer(
   return { ...s, toggled };
 }
 
-export function isExpanded(s: ThreadDisplayState, id: number): boolean {
+export function isExpanded(s: ThreadDisplayState, id: string): boolean {
   return (s.mode === 'all') !== s.toggled.has(id);
 }
 
-export function visibleThreads<T extends { id: number }>(
+export function visibleThreads<T extends { id: string }>(
   s: Pick<ThreadDisplayState, 'mode' | 'hidden'>,
   threads: T[],
 ): T[] {
@@ -58,8 +58,8 @@ export interface ThreadDisplay {
   state: ThreadDisplayState;
   mode: ThreadMode;
   setMode: (mode: ThreadMode) => void; // remembered across sessions
-  toggle: (id: number) => void;
-  hide: (id: number) => void;
+  toggle: (id: string) => void;
+  hide: (id: string) => void;
 }
 
 export function useThreadDisplay(): ThreadDisplay {
@@ -74,7 +74,7 @@ export function useThreadDisplay(): ThreadDisplay {
     }
     dispatch({ type: 'mode', mode });
   }, []);
-  const toggle = useCallback((id: number) => dispatch({ type: 'toggle', id }), []);
-  const hide = useCallback((id: number) => dispatch({ type: 'hide', id }), []);
+  const toggle = useCallback((id: string) => dispatch({ type: 'toggle', id }), []);
+  const hide = useCallback((id: string) => dispatch({ type: 'hide', id }), []);
   return { state, mode: state.mode, setMode, toggle, hide };
 }

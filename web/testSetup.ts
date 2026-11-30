@@ -25,3 +25,30 @@ if (typeof window !== 'undefined') {
 if (typeof SVGElement !== 'undefined' && !('getBBox' in SVGElement.prototype)) {
   Object.assign(SVGElement.prototype, { getBBox: () => ({ x: 0, y: 0, width: 0, height: 0 }) });
 }
+
+// jsdom has <dialog> without its modal API. Stand-ins for what a browser does: showModal() opens
+// it; close() closes it and fires `close`; Escape, once the keydown has been dispatched and unless
+// it was handled, fires a cancelable `cancel` at the open modal and closes it unless that was
+// prevented.
+if (typeof HTMLDialogElement !== 'undefined' && !('showModal' in HTMLDialogElement.prototype)) {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute('open', '');
+    },
+    close(this: HTMLDialogElement) {
+      if (!this.hasAttribute('open')) return;
+      this.removeAttribute('open');
+      this.dispatchEvent(new Event('close'));
+    },
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    // After every keydown listener has run, like the browser's close request.
+    queueMicrotask(() => {
+      if (e.defaultPrevented) return;
+      const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+      if (!(dialog instanceof HTMLDialogElement)) return;
+      if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+    });
+  });
+}

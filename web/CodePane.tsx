@@ -5,6 +5,7 @@ import { CodeFileView } from './CodeFileView';
 import type { DraftsApi } from './draftQueue';
 import { ResizeHandle, useResizableWidth } from './resizable';
 import { type CodeView, fileTarget, useReviewFocus } from './reviewFocus';
+import { modalIsOpen } from './sessionPanels';
 import {
   THREAD_MODES,
   type ThreadDisplay,
@@ -105,7 +106,7 @@ function useClosing(close: () => void): [closing: boolean, setClosing: (closing:
   }, [closing]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || modalIsOpen()) return; // the modal's own Esc
       const t = e.target;
       if (t instanceof Element && t.closest('textarea, input, select, .monaco-editor')) return;
       setClosing(true);

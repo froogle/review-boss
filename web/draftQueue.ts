@@ -1,6 +1,6 @@
 // The session's draft queue (spec §9): the drafts loaded from the server and kept in sync, and
 // the order the queue shows them in. The components that render it are in Drafts.tsx.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { del, type Draft, getJson, type LineRange, patchJson, postJson } from './api';
@@ -10,7 +10,11 @@ export const where = (file: string, { line, endLine }: LineRange): string =>
   endLine === line ? `${file}:${line}` : `${file}:${line}–${endLine}`;
 
 export interface DraftsApi {
-  drafts: Draft[];
+  drafts: Draft[]; // every draft but the suppressed ones and the follow-ups, which are kept apart
+  suppressed: Draft[]; // findings the matching agent judged repeats of a prior issue (#22)
+  // Replies to pushback on the user's GitHub threads (#23): not on a diff line; posted as replies (#24).
+  followUps: Draft[];
+  restore: (id: number) => Promise<void>; // a suppressed draft becomes a suggestion
   loadError: string | null;
   reload: () => void;
   add: (file: string, range: LineRange, body: string) => Promise<void>;
@@ -22,7 +26,13 @@ export interface DraftsApi {
 // The session's draft queue (spec §9), loaded once (and on `reload`) and kept in sync with each
 // change. A finished run has just added its suggested drafts, so every `done` run event reloads.
 export function useDrafts(sessionId: number): DraftsApi {
-  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [all, setDrafts] = useState<Draft[]>([]);
+  const drafts = useMemo(
+    () => all.filter((d) => d.state !== 'suppressed' && d.followUp === null),
+    [all],
+  );
+  const suppressed = useMemo(() => all.filter((d) => d.state === 'suppressed'), [all]);
+  const followUps = useMemo(() => all.filter((d) => d.followUp !== null), [all]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const base = `/api/sessions/${sessionId}/drafts`;
 
@@ -54,6 +64,9 @@ export function useDrafts(sessionId: number): DraftsApi {
 
   return {
     drafts,
+    suppressed,
+    followUps,
+    restore: (id: number) => setState(id, 'suggested'),
     loadError,
     reload,
     async add(file: string, range: LineRange, body: string) {
@@ -93,13 +106,17 @@ function byRank(a: Draft, b: Draft): number {
 }
 
 // The queue's order (#41): suggestions still to decide (blockers first), then your own drafts,
-// then decided suggestions.
-export function queueOrder(drafts: Draft[]): Record<'undecided' | 'yours' | 'decided', Draft[]> {
+// then decided suggestions; drafts already posted are apart from all of them (#20).
+export function queueOrder(
+  drafts: Draft[],
+): Record<'undecided' | 'yours' | 'decided' | 'posted', Draft[]> {
   const sorted = drafts.toSorted(byRank);
+  const unposted = sorted.filter((d) => d.state !== 'posted');
   return {
-    undecided: sorted.filter((d) => d.origin === 'agent' && d.state === 'suggested'),
-    yours: sorted.filter((d) => d.origin === 'user'),
-    decided: sorted.filter(isDecided),
+    undecided: unposted.filter((d) => d.origin === 'agent' && d.state === 'suggested'),
+    yours: unposted.filter((d) => d.origin === 'user'),
+    decided: unposted.filter(isDecided),
+    posted: sorted.filter((d) => d.state === 'posted'),
   };
 }
 

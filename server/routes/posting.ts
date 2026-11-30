@@ -1,11 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 
+import { OWN_PR_APPROVE } from '../../shared/review';
 import { AgentRunError, runOnce } from '../agents/runOnce';
 import { applyConsolidation, buildConsolidationPrompt, consolidationSpec } from '../consolidation';
 import { type Draft, listDrafts } from '../drafts';
 import { GhPostError } from '../github';
 import {
   buildPreviewFromDrafts,
+  DraftsChanged,
+  isOwnPr,
   listPostedReviews,
   postReview,
   type PreviewComment,
@@ -32,8 +35,9 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
     async (req, reply) => {
       const session = await getSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such session' });
-      // Drafts a rebase flagged (stale) point at lines of an older head, so they aren't posted.
-      const drafts = listDrafts(db, session.id).filter((d) => !d.stale);
+      // Drafts a rebase flagged (stale) point at lines of an older head, so they aren't posted;
+      // follow-ups are replies in their threads, listed apart in the preview (#24).
+      const drafts = listDrafts(db, session.id).filter((d) => !d.stale && d.followUp === null);
       const preview = await buildPreviewFromDrafts(
         drafts,
         await previewContext(postingDeps, session),
@@ -60,7 +64,10 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       if (agentRuns.running(session.id))
         return reply.code(409).send({ error: 'Reviewers are still running' });
       const signal = requestSignal(agentRuns, reply.raw, session.id);
-      const drafts = listDrafts(db, session.id).filter((d) => d.state === 'accepted' && !d.stale);
+      // Follow-ups are never consolidated: not merged, rewritten or mentioned (#23).
+      const drafts = listDrafts(db, session.id).filter(
+        (d) => d.state === 'accepted' && !d.stale && d.followUp === null,
+      );
       const previewCtx = await previewContext(postingDeps, session);
       if (drafts.length === 0) return renderPreview([], '', previewCtx);
 
@@ -93,7 +100,14 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
 
   app.post<{
     Params: { id: number };
-    Body: { event: ReviewEvent; body: string; comments: PreviewComment[]; another?: boolean };
+    Body: {
+      event: ReviewEvent;
+      body: string;
+      comments: PreviewComment[];
+      summaryDraftIds: number[];
+      followUpDraftIds?: number[];
+      another?: boolean;
+    };
   }>(
     '/api/sessions/:id/posted-reviews',
     {
@@ -102,21 +116,26 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
         ...idParam,
         body: {
           type: 'object',
-          required: ['event', 'body', 'comments'],
+          required: ['event', 'body', 'comments', 'summaryDraftIds'],
           properties: {
             event: { enum: REVIEW_EVENTS },
             body: { type: 'string' },
             another: { type: 'boolean' }, // required once a review was posted for the session
+            // The drafts the preview put in the summary; each comment names its own (#20).
+            summaryDraftIds: { type: 'array', items: { type: 'integer' } },
+            // Accepted follow-ups to post as replies in their threads (#24), bodies from the drafts.
+            followUpDraftIds: { type: 'array', items: { type: 'integer' } },
             comments: {
               type: 'array',
               items: {
                 type: 'object',
-                required: ['path', 'line', 'endLine', 'body'],
+                required: ['path', 'line', 'endLine', 'body', 'draftIds'],
                 properties: {
                   path: { type: 'string', minLength: 1 },
                   line: { type: 'integer', minimum: 1 },
                   endLine: { type: 'integer', minimum: 1 },
                   body: { type: 'string', minLength: 1 },
+                  draftIds: { type: 'array', items: { type: 'integer' }, minItems: 1 },
                 },
               },
             },
@@ -133,9 +152,12 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       if (!another && listPostedReviews(db, session.id).length > 0) {
         return reply.code(409).send({ error: 'A review was already posted for this session' });
       }
+      if (review.event === 'APPROVE' && (await isOwnPr(postingDeps, session)))
+        return reply.code(422).send({ error: OWN_PR_APPROVE });
       try {
         return await postReview(postingDeps, session, review);
       } catch (e) {
+        if (e instanceof DraftsChanged) return reply.code(409).send({ error: e.message });
         if (e instanceof GhPostError)
           return reply.code(502).send({ error: `GitHub rejected the review: ${e.message}` });
         throw e;

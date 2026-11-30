@@ -1,10 +1,12 @@
 import { type CSSProperties, type JSX, type Ref, useEffect, useRef, useState } from 'react';
 
+import { errorMessage } from '../shared/errors';
 import type { Draft, LineRange } from './api';
 import { DraftControls } from './DraftControls';
 import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
 import { Chevron, Location, OpenInCodeView, ReviewCardHead, splitTitle } from './ReviewCard';
 import { useReviewFocus } from './reviewFocus';
+import { firstLine, FollowUpThreadComments } from './ReviewThreadView';
 import { useSessionWords } from './sessionWords';
 
 export function CommentForm({
@@ -44,13 +46,15 @@ export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefin
 }
 
 // Undecided suggestions first (blockers first), then your own drafts; decided suggestions are
-// folded away under "Decided (N)" (#41). The current draft (spec §9 selection sync) is
+// folded away under "Decided (N)" (#41), and drafts already posted under "Posted (N)" (#20). The current draft (spec §9 selection sync) is
 // highlighted and scrolled into view whenever it changes.
 export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
-  const { undecided, yours, decided } = queueOrder(drafts.drafts);
-  const posting = postableCount(drafts.drafts);
+  const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
+  // Follow-ups are posted too (#24), so they count with the drafts.
+  const counted = [...drafts.drafts, ...drafts.followUps];
+  const posting = postableCount(counted);
   const words = useSessionWords();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -77,7 +81,8 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
     <section ref={panel} className="panel">
       <h2>Drafts</h2>
       <p className="muted">
-        {posting} of {drafts.drafts.length} drafts will be {words.published}
+        {posting} of {counted.filter((d) => d.state !== 'posted').length} drafts will be{' '}
+        {words.published}
       </p>
       {drafts.loadError !== null && (
         <p role="alert">Could not load the drafts: {drafts.loadError}</p>
@@ -91,6 +96,17 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         {undecided.map(card)}
         {yours.map(card)}
       </ul>
+      {drafts.followUps.length > 0 && (
+        // Replies to pushback on your GitHub threads (#23): not on a diff line; posted as replies (#24).
+        <section aria-label={`Follow-ups (${drafts.followUps.length})`} className="stack">
+          <h3>Follow-ups ({drafts.followUps.length})</h3>
+          <ul aria-label="Follow-ups" className="rows review-cards">
+            {drafts.followUps.map((d) => (
+              <FollowUpCard key={d.id} draft={d} drafts={drafts} />
+            ))}
+          </ul>
+        </section>
+      )}
       {decided.length > 0 && (
         // Folded by default; open while one of them is current.
         <details
@@ -104,7 +120,121 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
           </ul>
         </details>
       )}
+      {posted.length > 0 && (
+        <details
+          className="decided-drafts"
+          aria-label={`Posted (${posted.length})`}
+          open={posted.some((d) => d.id === current) || undefined}
+        >
+          <summary>Posted ({posted.length})</summary>
+          <ul aria-label="Posted drafts" className="rows review-cards">
+            {posted.map(card)}
+          </ul>
+        </details>
+      )}
+      {drafts.suppressed.length > 0 && (
+        // Repeats of prior issues (#22): folded away, each beside what it repeats.
+        <details className="decided-drafts" aria-label={`${drafts.suppressed.length} suppressed`}>
+          <summary>{drafts.suppressed.length} suppressed</summary>
+          <ul aria-label="Suppressed drafts" className="rows review-cards">
+            {drafts.suppressed.map((d) => (
+              <SuppressedDraft key={d.id} draft={d} restore={drafts.restore} />
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
+  );
+}
+
+// A follow-up (#23): your reply to pushback on one of your GitHub threads, shown with the thread
+// (the reply it answers marked) and a link to it on GitHub. A comment on a whole file has no line.
+function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi }): JSX.Element {
+  const t = d.thread;
+  return (
+    <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
+      <ReviewCardHead
+        badge={<span className="badge origin-follow-up">Follow-up</span>}
+        title={splitTitle(d.body).title}
+        state={d.state}
+      />
+      <div className="review-card-meta">
+        <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
+        <span className="muted">{d.agentName ?? 'agent'}</span>
+        {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
+        {t && !t.missing && (
+          <a href={t.url} target="_blank" rel="noopener noreferrer">
+            View thread on GitHub
+          </a>
+        )}
+      </div>
+      <FollowUpThreadComments thread={t} />
+      <DraftControls draft={d} drafts={drafts} />
+    </li>
+  );
+}
+
+// A finding the matching agent judged a repeat (#22), beside what it repeats, with Restore.
+function SuppressedDraft({
+  draft: d,
+  restore,
+}: {
+  draft: Draft;
+  restore: (id: number) => Promise<void>;
+}): JSX.Element {
+  const [error, setError] = useState<string | null>(null);
+  const title = splitTitle(d.body).title ?? firstLine(d.body);
+  const sev = d.severity ? ` sev-${d.severity}` : '';
+  return (
+    <li className={`review-card accent-left draft-suppressed${sev}`}>
+      <ReviewCardHead badge={<DraftBadge draft={d} />} title={title} state={d.state} />
+      <div className="review-card-meta">
+        <span>{where(d.file, d)}</span>
+        <span className="muted">{d.agentName ?? 'agent'}</span>
+      </div>
+      <p>
+        <span className="muted">Duplicate of </span>
+        <DuplicateTarget draft={d} />
+      </p>
+      <button
+        className="btn-subtle"
+        onClick={() => {
+          setError(null);
+          restore(d.id).catch((e: unknown) => setError(errorMessage(e)));
+        }}
+      >
+        Restore
+      </button>
+      {error !== null && <p role="alert">Could not restore: {error}</p>}
+    </li>
+  );
+}
+
+// What a suppressed draft repeats: a prior draft, a GitHub thread's root comment, or one gone.
+function DuplicateTarget({ draft: d }: { draft: Draft }): JSX.Element {
+  const of = d.duplicateOf;
+  if (!of || of.kind === 'missing')
+    return of?.what === 'thread' ? (
+      <span>a GitHub thread no longer on the PR</span>
+    ) : (
+      <span>a draft that has since been deleted</span>
+    );
+  if (of.kind === 'thread')
+    return (
+      <span>
+        <a href={of.url} target="_blank" rel="noreferrer">
+          GitHub thread
+        </a>{' '}
+        on {where(of.path, { line: of.startLine ?? of.line, endLine: of.line })} by {of.author}:{' '}
+        {firstLine(of.body)}
+      </span>
+    );
+  return (
+    <span>
+      {where(of.file, of)} <span className="badge">{of.state}</span>{' '}
+      {splitTitle(of.body).title ?? firstLine(of.body)}
+      {of.earlierSession && <span className="muted"> (earlier session)</span>}
+    </span>
   );
 }
 
@@ -171,7 +301,7 @@ export function DraftCard({
         <>
           <ReviewCardHead badge={badge} title={title} state={d.state} after={chevron} />
           <DraftMeta draft={d} inCodeView={inCodeView} />
-          {d.stale && (
+          {d.stale && d.state !== 'posted' && (
             <p role="status">
               Lines changed in {words.newWork}, so this draft won’t be {words.published}. Comment on
               the new lines instead.

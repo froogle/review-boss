@@ -26,6 +26,12 @@ const draft = (id: number, line: number, title: string): Draft => ({
   anchoredSha: 'h'.repeat(40),
   onDiff: true,
   stale: false,
+  githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  followUp: null,
+  duplicateOf: null,
+  thread: null,
 });
 const drafts = [
   draft(1, 1, 'At the top'),
@@ -36,6 +42,9 @@ const drafts = [
 // The margin only shows cards; none of these tests reach the queue.
 const api: DraftsApi = {
   drafts: [],
+  suppressed: [],
+  followUps: [],
+  restore: () => Promise.resolve(),
   loadError: null,
   reload: () => {},
   add: () => Promise.resolve(),

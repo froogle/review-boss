@@ -90,7 +90,8 @@ export async function planReanchor(
     both([f]).some((p) => prPaths.has(p)),
   );
 
-  const drafts = listDrafts(db, session.id);
+  // A follow-up isn't tied to a diff line (#23): never moved, never flagged.
+  const drafts = listDrafts(db, session.id).filter((d) => d.followUp === null);
   const moves: Move[] = [];
   for (const d of drafts) {
     const move = await relocate(d, await changes(d.anchoredSha), show, headSha);

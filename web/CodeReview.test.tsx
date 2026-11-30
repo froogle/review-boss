@@ -171,6 +171,12 @@ const draft = (over: Partial<Draft>): Draft => ({
   anchoredSha: 'h'.repeat(40),
   onDiff: true,
   stale: false,
+  githubCommentId: null,
+  duplicateOfDraftId: null,
+  duplicateOfThreadId: null,
+  followUp: null,
+  duplicateOf: null,
+  thread: null,
   ...over,
 });
 const drafts = [
@@ -200,8 +206,8 @@ const drafts = [
   draft({ id: 5, file: 'src/routes.ts', line: 3, endLine: 3, body: '**In routes**\n\nBody.' }),
 ];
 
-function stubApi() {
-  const stored = drafts.map((d) => ({ ...d }));
+function stubApi(initial = drafts) {
+  const stored = initial.map((d) => ({ ...d }));
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -232,8 +238,8 @@ function stubApi() {
   );
 }
 
-async function show() {
-  stubApi();
+async function show(initial = drafts) {
+  stubApi(initial);
   render(<SessionView session={session} onClosed={() => {}} />);
   for (const es of FakeEventSource.instances) es.emit('runs', [cartographer, security]);
   await screen.findByText('App routes', {}, { timeout: 5000 });
@@ -249,6 +255,27 @@ function cardIn(container: HTMLElement, title: string, selector = 'li') {
 }
 const queueCard = (title: string) => cardIn(queue(), title);
 const editorEl = () => screen.findByTestId('editor');
+
+describe('suppressed drafts (#22)', () => {
+  it('leaves a suppressed finding off the diagram, the queue and the code margin', async () => {
+    await show(
+      drafts.map((d) =>
+        d.id === 2 ? { ...d, state: 'suppressed' as const, duplicateOfThreadId: '11' } : d,
+      ),
+    );
+
+    // One finding left on the node.
+    fireEvent.click(screen.getByRole('button', { name: '1 finding: 1 major' }));
+    const listed = within(
+      screen.getByRole('list', { name: 'Findings in App routes' }),
+    ).getAllByRole('listitem');
+    expect(listed.map((li) => li.textContent).join('\n')).not.toContain('Missing rate limit');
+    expect(within(queue()).queryByText('Missing rate limit')).toBeNull();
+    await enterCodeView();
+    await editorEl();
+    expect(within(margin()).queryByText('Missing rate limit')).toBeNull();
+  });
+});
 
 describe('selection sync', () => {
   it('Go to code on a diagram finding makes its draft current: the queue scrolls to it and the code reveals it', async () => {

@@ -8,7 +8,7 @@ import { ReviewThreadView } from './ReviewThreadView';
 afterEach(cleanup);
 
 const comment = (id: number, author: string, body: string) => ({
-  id,
+  id: String(id),
   author,
   body,
   createdAt: '2026-11-28T10:00:00.000Z',
@@ -16,7 +16,10 @@ const comment = (id: number, author: string, body: string) => ({
 });
 
 const thread = {
-  id: 1,
+  id: '1',
+  nodeId: 'PRRT_1',
+  resolved: false,
+  fileLevel: false,
   path: 'src/app.ts',
   line: 3,
   startLine: null,

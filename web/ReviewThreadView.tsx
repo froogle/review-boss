@@ -1,6 +1,6 @@
 import type { JSX } from 'react';
 
-import type { ReviewThread } from './api';
+import type { FollowUpThread, ReviewThread } from './api';
 import { Markdown } from './Markdown';
 
 // One existing GitHub review thread, read-only (spec §8). Collapsed it is a one-line bar (#40);
@@ -72,8 +72,26 @@ export function ReviewThreadView({
   );
 }
 
-// The first line of text in a comment, without Markdown/HTML markup (shown as plain text).
-function firstLine(body: string): string {
+// A follow-up's thread (#23) as last fetched: each comment (Markdown, untrusted), the reply the
+// follow-up answers marked. Shown on the follow-up's card and in the posting modal (#24).
+export function FollowUpThreadComments({ thread }: { thread: FollowUpThread | null }): JSX.Element {
+  if (!thread || thread.missing) return <p className="muted">The thread is no longer on the PR.</p>;
+  return (
+    <ul aria-label="Thread" className="follow-up-thread">
+      {thread.comments.map((c) => (
+        <li key={c.id} className="review-thread-comment">
+          <strong>{c.author}</strong>
+          {c.id === thread.answering && <span className="muted"> replying to this</span>}
+          <Markdown>{c.body}</Markdown>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// The first line of text in a comment, without Markdown/HTML markup (shown as plain text). Also
+// how the drafts panel describes what a suppressed draft repeats (#22).
+export function firstLine(body: string): string {
   // Two of these regexes backtrack quadratically only on pathological input within the one
   // comment (many `<` without a `>`, a long run of `_` inside a word); comments are short, and
   // their exact matching defines what the summary shows.

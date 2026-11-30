@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createCliRunner } from './agents/cliRunner';
 import type { SpawnAgent } from './agents/spawn';
 import { buildApp } from './app';
+import { openDb } from './db';
 import type { ChangedFile } from './diff';
-import type { DraftView } from './drafts';
+import { addDraft as storeDraft, type DraftView } from './drafts';
 import type { ReviewPreview } from './posting';
 import type { AgentRun } from './review/storedRuns';
 import type { RebaseState, Session } from './session';
@@ -178,6 +179,45 @@ describe('POST /api/sessions/:id/rebase', () => {
       body: 'about a8',
       anchoredSha: fixture.headSha,
       stale: true,
+    });
+    await app.close();
+  });
+
+  it('neither moves nor flags a follow-up (#23): it is not tied to a diff line', async () => {
+    const { app, session } = await openSession();
+    const edited = await addDraft(app, session.id, 'feature.ts', 8, 'about a8');
+    const db = openDb(home);
+    const { lastInsertRowid } = db
+      .prepare(
+        `INSERT INTO agent_runs (session_id, agent_key, model, status, started_at) VALUES (?, 'follow-up', 'sonnet', 'done', '')`,
+      )
+      .run(session.id);
+    const followUp = storeDraft(db, {
+      sessionId: session.id,
+      origin: 'agent',
+      agentRunId: Number(lastInsertRowid),
+      state: 'suggested',
+      file: 'feature.ts',
+      line: 8,
+      endLine: 8,
+      body: 'Still stands.',
+      suggestedFix: null,
+      anchoredSha: fixture.headSha,
+      onDiff: false,
+      followUp: { threadNodeId: 'PRRT_1', commentId: '102' },
+    });
+    db.close();
+    await pushToPr({ 'feature.ts': v1.replace('a8 = 8', 'a8 = 80') });
+
+    const after = await rebaseAndWait(app, session.id);
+
+    expect(after.rebase.result).toMatchObject({ reanchored: 0, flagged: 1 });
+    const byId = new Map((await drafts(app, session.id)).map((d) => [d.id, d]));
+    expect(byId.get(edited.id)?.stale).toBe(true);
+    expect(byId.get(followUp.id)).toMatchObject({
+      line: 8,
+      anchoredSha: fixture.headSha,
+      stale: false,
     });
     await app.close();
   });

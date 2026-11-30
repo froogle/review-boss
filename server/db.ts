@@ -193,6 +193,121 @@ const migrations: string[] = [
      updated_at TEXT NOT NULL,
      PRIMARY KEY (repo_id, agent_key)
    )`,
+  // #20: drafts that went out in a posted review are 'posted', with the GitHub comment each became
+  // (NULL for one in the review summary). SQLite can't alter a CHECK, so drafts is rebuilt.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TABLE drafts_old AS SELECT * FROM drafts;
+   DROP TABLE drafts;
+   CREATE TABLE drafts (
+     id INTEGER PRIMARY KEY,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     origin TEXT NOT NULL CHECK (origin IN ('user', 'agent')),
+     agent_run_id INTEGER,
+     state TEXT NOT NULL CHECK (state IN ('suggested', 'accepted', 'discarded', 'posted')),
+     file TEXT NOT NULL,
+     line INTEGER NOT NULL,
+     end_line INTEGER NOT NULL,
+     body TEXT NOT NULL,
+     suggested_fix TEXT,
+     anchored_sha TEXT NOT NULL,
+     on_diff INTEGER NOT NULL CHECK (on_diff IN (0, 1)),
+     finding_id INTEGER REFERENCES findings(id),
+     github_comment_id INTEGER,
+     CHECK ((origin = 'agent') = (agent_run_id IS NOT NULL)),
+     CHECK (1 <= line AND line <= end_line),
+     CHECK (github_comment_id IS NULL OR state = 'posted')
+   );
+   INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+                       suggested_fix, anchored_sha, on_diff, finding_id)
+     SELECT id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+            suggested_fix, anchored_sha, on_diff, finding_id FROM drafts_old;
+   DROP TABLE drafts_old;
+   CREATE INDEX drafts_by_session ON drafts (session_id);`,
+  // #22: findings the matching agent judged duplicates are 'suppressed', linked to the prior draft
+  // or GitHub thread (its root comment's id) they repeat. Restore keeps the link, so a restored
+  // draft stays one the user kept. No FK on the draft link: a linked draft may be deleted.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TABLE drafts_old AS SELECT * FROM drafts;
+   DROP TABLE drafts;
+   CREATE TABLE drafts (
+     id INTEGER PRIMARY KEY,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     origin TEXT NOT NULL CHECK (origin IN ('user', 'agent')),
+     agent_run_id INTEGER,
+     state TEXT NOT NULL CHECK (state IN ('suggested', 'accepted', 'discarded', 'posted', 'suppressed')),
+     file TEXT NOT NULL,
+     line INTEGER NOT NULL,
+     end_line INTEGER NOT NULL,
+     body TEXT NOT NULL,
+     suggested_fix TEXT,
+     anchored_sha TEXT NOT NULL,
+     on_diff INTEGER NOT NULL CHECK (on_diff IN (0, 1)),
+     finding_id INTEGER REFERENCES findings(id),
+     github_comment_id INTEGER,
+     duplicate_of_draft_id INTEGER,
+     duplicate_of_thread_id INTEGER,
+     CHECK ((origin = 'agent') = (agent_run_id IS NOT NULL)),
+     CHECK (1 <= line AND line <= end_line),
+     CHECK (github_comment_id IS NULL OR state = 'posted'),
+     CHECK ((duplicate_of_draft_id IS NOT NULL) + (duplicate_of_thread_id IS NOT NULL) <= 1),
+     CHECK (state <> 'suppressed' OR duplicate_of_draft_id IS NOT NULL OR duplicate_of_thread_id IS NOT NULL),
+     CHECK ((duplicate_of_draft_id IS NULL AND duplicate_of_thread_id IS NULL) OR origin = 'agent')
+   );
+   INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+                       suggested_fix, anchored_sha, on_diff, finding_id, github_comment_id)
+     SELECT id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+            suggested_fix, anchored_sha, on_diff, finding_id, github_comment_id FROM drafts_old;
+   DROP TABLE drafts_old;
+   CREATE INDEX drafts_by_session ON drafts (session_id);`,
+  // #23: threads are read over GraphQL: each comment's thread node id (what a reply goes to), whether
+  // the thread is resolved, and whether it is on the whole file (stored at line 1). Rows fetched
+  // before have no node id until the next fetch replaces them.
+  `ALTER TABLE review_comments ADD COLUMN thread_node_id TEXT;
+   ALTER TABLE review_comments ADD COLUMN resolved INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE review_comments ADD COLUMN file_level INTEGER NOT NULL DEFAULT 0;`,
+  // #23: a follow-up is an agent draft answering a reply on one of the user's GitHub threads: linked
+  // to the thread (its node id) and to the reply (its comment id). It never comes from a finding and
+  // is never a suppressed repeat. Rebuilt for the CHECKs; every column is kept.
+  `PRAGMA defer_foreign_keys = ON;
+   CREATE TABLE drafts_old AS SELECT * FROM drafts;
+   DROP TABLE drafts;
+   CREATE TABLE drafts (
+     id INTEGER PRIMARY KEY,
+     session_id INTEGER NOT NULL REFERENCES sessions(id),
+     origin TEXT NOT NULL CHECK (origin IN ('user', 'agent')),
+     agent_run_id INTEGER,
+     state TEXT NOT NULL CHECK (state IN ('suggested', 'accepted', 'discarded', 'posted', 'suppressed')),
+     file TEXT NOT NULL,
+     line INTEGER NOT NULL,
+     end_line INTEGER NOT NULL,
+     body TEXT NOT NULL,
+     suggested_fix TEXT,
+     anchored_sha TEXT NOT NULL,
+     on_diff INTEGER NOT NULL CHECK (on_diff IN (0, 1)),
+     finding_id INTEGER REFERENCES findings(id),
+     github_comment_id INTEGER,
+     duplicate_of_draft_id INTEGER,
+     duplicate_of_thread_id INTEGER,
+     follow_up_thread_id TEXT,
+     follow_up_comment_id INTEGER,
+     CHECK ((origin = 'agent') = (agent_run_id IS NOT NULL)),
+     CHECK (1 <= line AND line <= end_line),
+     CHECK (github_comment_id IS NULL OR state = 'posted'),
+     CHECK ((duplicate_of_draft_id IS NOT NULL) + (duplicate_of_thread_id IS NOT NULL) <= 1),
+     CHECK (state <> 'suppressed' OR duplicate_of_draft_id IS NOT NULL OR duplicate_of_thread_id IS NOT NULL),
+     CHECK ((duplicate_of_draft_id IS NULL AND duplicate_of_thread_id IS NULL) OR origin = 'agent'),
+     CHECK ((follow_up_thread_id IS NULL) = (follow_up_comment_id IS NULL)),
+     CHECK (follow_up_thread_id IS NULL OR (origin = 'agent' AND state <> 'suppressed'
+       AND finding_id IS NULL AND duplicate_of_draft_id IS NULL AND duplicate_of_thread_id IS NULL))
+   );
+   INSERT INTO drafts (id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+                       suggested_fix, anchored_sha, on_diff, finding_id, github_comment_id,
+                       duplicate_of_draft_id, duplicate_of_thread_id)
+     SELECT id, session_id, origin, agent_run_id, state, file, line, end_line, body,
+            suggested_fix, anchored_sha, on_diff, finding_id, github_comment_id,
+            duplicate_of_draft_id, duplicate_of_thread_id FROM drafts_old;
+   DROP TABLE drafts_old;
+   CREATE INDEX drafts_by_session ON drafts (session_id);`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

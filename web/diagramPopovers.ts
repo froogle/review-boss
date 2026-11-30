@@ -1,6 +1,8 @@
 import type { Edge } from '@xyflow/react';
 import { type RefObject, useCallback, useEffect, useState } from 'react';
 
+import { modalIsOpen } from './sessionPanels';
+
 interface FindingsOpen {
   id: string;
   above: boolean;
@@ -88,7 +90,7 @@ function useDismiss(
     };
     // Capture phase, ahead of the code pane's own Esc (which yields to a handled event).
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || modalIsOpen()) return; // the modal's own Esc
       e.preventDefault();
       closePopovers();
     };
