@@ -4,11 +4,31 @@ import type { Exec } from '../exec';
 import { chooseRunner } from './chooseRunner';
 
 const status = { core: { id: 'c1' }, pid: 17_030, version: '0.1.19' };
-const hcUp: Exec = async (cmd, args) => {
-  if (cmd === 'hc' && args.join(' ') === 'server status --json')
-    return { stdout: JSON.stringify(status), stderr: '' };
-  throw new Error(`unexpected ${cmd} ${args.join(' ')}`);
-};
+const b64 = (text: string) => Buffer.from(text).toString('base64');
+// What `hc exec --json` prints: the program's result, with stdout and stderr in base64.
+const execResult = (fields: object) =>
+  JSON.stringify({
+    code: 0,
+    ms: 20,
+    signal: null,
+    stderr: '',
+    stdout: b64('2.1.332 (Claude Code)\n'),
+    timed_out: false,
+    truncated: false,
+    ...fields,
+  });
+// An hc whose server answers, and whose `hc exec ... env claude --version` gives `claudeCheck`.
+const hcWith =
+  (claudeCheck: () => Promise<string>): Exec =>
+  async (cmd, args) => {
+    const line = args.join(' ');
+    if (cmd === 'hc' && line === 'server status --json')
+      return { stdout: JSON.stringify(status), stderr: '' };
+    if (cmd === 'hc' && line === 'exec --json --timeout 10 env claude --version')
+      return { stdout: await claudeCheck(), stderr: '' };
+    throw new Error(`unexpected ${cmd} ${line}`);
+  };
+const hcUp = hcWith(async () => execResult({}));
 const noHc: Exec = async () => {
   throw Object.assign(new Error('spawn hc ENOENT'), { code: 'ENOENT' });
 };
@@ -37,6 +57,55 @@ describe('chooseRunner', () => {
     expect(await chooseRunner({}, hanging, 10)).toEqual({
       kind: 'cli',
       fallback: 'the hc server did not respond',
+    });
+  });
+
+  it('falls back to the CLI when an hc terminal cannot start claude, saying why', async () => {
+    const missing = hcWith(async () =>
+      execResult({ code: 127, stdout: '', stderr: b64('claude: not found\nsecond line\n') }),
+    );
+    expect(await chooseRunner({}, missing)).toEqual({
+      kind: 'cli',
+      fallback:
+        "hc terminals cannot start claude (claude: not found); is claude on the hc server's PATH?",
+    });
+  });
+
+  it.each([
+    [
+      'killed by a signal',
+      async () => execResult({ code: null, signal: 'SIGKILL' }),
+      'killed by SIGKILL',
+    ],
+    [
+      'timed out in hc',
+      async () => execResult({ code: null, signal: 'SIGKILL', timed_out: true }),
+      'claude --version timed out',
+    ],
+    [
+      'an hc error',
+      async () =>
+        JSON.stringify({ error: { kind: 'spawn_failed', message: 'cannot start claude' } }),
+      'cannot start claude',
+    ],
+    ['unreadable output', async () => 'not json', 'no result from hc exec'],
+    [
+      'hc exec failing',
+      () =>
+        Promise.reject(new Error("Command failed: hc exec\nerror: unrecognized subcommand 'exec'")),
+      'hc exec failed: Command failed: hc exec',
+    ],
+  ])('falls back to the CLI when the claude check shows %s', async (_, claudeCheck, problem) => {
+    const choice = await chooseRunner({}, hcWith(claudeCheck));
+    expect(choice.kind).toBe('cli');
+    expect(choice.fallback).toContain(`hc terminals cannot start claude (${problem})`);
+  });
+
+  it('falls back to the CLI when the claude check does not finish within the same budget', async () => {
+    const slow = hcWith(() => new Promise(() => {}));
+    expect(await chooseRunner({}, slow, 10)).toEqual({
+      kind: 'cli',
+      fallback: 'hc terminals did not start claude in time',
     });
   });
 
