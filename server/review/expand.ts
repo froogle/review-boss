@@ -158,9 +158,9 @@ function mergeEdges(old: DiagramEdge[], more: DiagramEdge[], ids: Set<string>): 
   return edges;
 }
 
-// A node's direct neighbours in another map (the cached base map): the edges touching it and
-// the nodes at their other ends.
-function neighbourhood(map: Diagram, nodeId: string): Diagram {
+// A node's direct neighbours in a map (the cached base map, or the session's for node chat): the
+// edges touching it and the nodes at their other ends.
+export function neighbourhood(map: Diagram, nodeId: string): Diagram {
   const edges = map.edges.filter((e) => e.from === nodeId || e.to === nodeId);
   const ids = new Set(edges.flatMap((e) => [e.from, e.to]));
   const nodes = map.nodes.filter((n) => ids.has(n.id) && n.id !== nodeId);

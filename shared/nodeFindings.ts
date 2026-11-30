@@ -1,16 +1,37 @@
-import type { AgentRun, DiagramNode, Draft, Finding } from './api';
-
-export type Severity = Finding['severity'];
+export type Severity = 'blocker' | 'major' | 'minor' | 'nit';
 export const SEVERITIES: Severity[] = ['blocker', 'major', 'minor', 'nit'];
 
-export interface NodeFinding extends Finding {
-  agentName: string;
+// The parts of the API shapes (web/api.ts) the matching reads; shared/ can't import them.
+export interface MatchedFinding {
+  id: number;
+  file: string;
+  severity: Severity;
 }
 
-export interface NodeFindings {
+export interface MatchedRun<F extends MatchedFinding> {
+  id: number;
+  agentKey: string;
+  name: string;
+  status: string;
+  findings: F[];
+}
+
+export interface MatchedDraft {
+  findingId: number | null;
+  state: string;
+}
+
+export interface MatchedNode {
+  id: string;
+  files: string[];
+}
+
+export type NodeFinding<F extends MatchedFinding> = F & { agentName: string };
+
+export interface NodeFindings<F extends MatchedFinding> {
   worst: Severity;
   counts: Record<Severity, number>;
-  findings: NodeFinding[]; // worst first
+  findings: NodeFinding<F>[]; // worst first
 }
 
 // Repo-relative paths can come back as `./a`, `/a` or `a\b`; compare them as `a/b`.
@@ -20,12 +41,12 @@ const norm = (path: string) => path.replaceAll('\\', '/').replace(/^(\.\/|\/)+/,
 // whose `files` lists its file. Only each agent's newest finished run counts, minus findings
 // whose suggested draft the user discarded or that were suppressed as repeats (#22). Nodes
 // without findings are left out.
-export function nodeFindings(
-  nodes: DiagramNode[],
-  runs: AgentRun[],
-  drafts: Draft[],
-): Map<string, NodeFindings> {
-  const newest = new Map<string, AgentRun>();
+export function nodeFindings<F extends MatchedFinding>(
+  nodes: MatchedNode[],
+  runs: MatchedRun<F>[],
+  drafts: MatchedDraft[],
+): Map<string, NodeFindings<F>> {
+  const newest = new Map<string, MatchedRun<F>>();
   for (const r of runs) if ((newest.get(r.agentKey)?.id ?? -1) < r.id) newest.set(r.agentKey, r);
   const hidden = new Set(
     drafts
@@ -33,7 +54,7 @@ export function nodeFindings(
       .map((d) => d.findingId),
   );
 
-  const byFile = new Map<string, NodeFinding[]>();
+  const byFile = new Map<string, NodeFinding<F>[]>();
   for (const r of newest.values()) {
     if (r.status !== 'done') continue;
     for (const f of r.findings) {
@@ -43,7 +64,7 @@ export function nodeFindings(
     }
   }
 
-  const result = new Map<string, NodeFindings>();
+  const result = new Map<string, NodeFindings<F>>();
   for (const n of nodes) {
     const findings = [...new Set(n.files.map(norm))]
       .flatMap((file) => byFile.get(file) ?? [])

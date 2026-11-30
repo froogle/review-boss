@@ -2,6 +2,7 @@ import type { ServerResponse } from 'node:http';
 
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
+import { errorMessage } from '../../shared/errors';
 import type { AgentTerminals } from '../agents/openTerminal';
 import type { AgentRunner } from '../agents/runner';
 import type { Db } from '../db';
@@ -84,4 +85,25 @@ export function requestSignal(
   const gone = new AbortController();
   res.once('close', () => !res.writableFinished && gone.abort());
   return AbortSignal.any([gone.signal, agentRuns.sessionSignal(sessionId)]);
+}
+
+// Answers a long agent request (explain, node chat) as an NDJSON stream: `{step: 'waiting'}`,
+// then `{step: 'queued' | 'working'}` as `run` reports them (runOnce's onStatus), then the object
+// `run` returns, or `{error}` when it throws.
+export async function streamAgentReply(
+  reply: FastifyReply,
+  run: (onStatus: (step: 'queued' | 'working') => void) => Promise<object>,
+): Promise<void> {
+  reply.hijack();
+  const res = reply.raw;
+  res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-cache' });
+  const send = (o: object) => res.write(`${JSON.stringify(o)}\n`);
+  try {
+    send({ step: 'waiting' });
+    send(await run((step) => send({ step })));
+  } catch (e) {
+    send({ error: errorMessage(e) });
+  } finally {
+    res.end();
+  }
 }

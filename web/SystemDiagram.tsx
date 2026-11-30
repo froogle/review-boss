@@ -10,18 +10,19 @@ import {
 } from 'react';
 
 import { errorMessage } from '../shared/errors';
+import { type NodeFindings, nodeFindings } from '../shared/nodeFindings';
 import {
   type AgentRun,
   type Diagram,
   type DiagramLayout,
   type DiagramNode,
   type Draft,
+  type Finding,
   getJson,
   type SessionDiagram,
 } from './api';
 import { type Expansion, ExpansionStatus, useExpansion } from './diagramExpansion';
 import { DiagramSteps } from './DiagramSteps';
-import { type NodeFindings, nodeFindings } from './nodeFindings';
 import { RegenerateMapButton } from './RegenerateMapButton';
 import { useSessionEvents } from './sessionEvents';
 import { useSessionWords } from './sessionWords';
@@ -35,7 +36,8 @@ const DiagramCanvas = lazy(() =>
 
 // Main area (spec §4, §7): the Cartographer's map of this session. Follows the Cartographer's
 // run over the session's SSE stream: progress while it maps, then the stored diagram.
-// Clicking a node opens it (`onOpenNode`); each node can be expanded to pull in its neighbours.
+// Clicking a node opens it (`onOpenNode`), its 💬 opens it on the Chat tab (`onChatNode`); each
+// node can be expanded to pull in its neighbours.
 // Nodes are marked with the reviewers' findings in their files (live from the same stream),
 // minus `drafts` the user discarded or that were suppressed (#22); each finding opens its line
 // (reviewFocus.tsx).
@@ -43,11 +45,17 @@ export function SystemDiagram({
   sessionId,
   openNodeId = null,
   onOpenNode,
+  onChatNode,
+  chatNodeIds,
+  onMapChange,
   drafts = [],
 }: {
   sessionId: number;
   openNodeId?: string | null;
   onOpenNode?: (node: DiagramNode) => void;
+  onChatNode?: (node: DiagramNode) => void;
+  chatNodeIds?: ReadonlySet<string>; // nodes with a chat thread: their 💬 shows a dot (#45)
+  onMapChange?: () => void; // the map was loaded or changed (the chat list follows it)
   drafts?: Draft[];
 }): JSX.Element {
   const { runs: latest } = useSessionEvents(sessionId);
@@ -73,6 +81,10 @@ export function SystemDiagram({
     [graph, runs, drafts],
   );
 
+  useEffect(() => {
+    if (graph) onMapChange?.();
+  }, [graph, onMapChange]);
+
   const progress = mapProgress(run, diagram, words.touch);
   return (
     <section aria-label="System diagram" className="canvas diagram">
@@ -88,6 +100,8 @@ export function SystemDiagram({
               expansion={expansion}
               openNodeId={openNodeId}
               onOpenNode={onOpenNode}
+              onChatNode={onChatNode}
+              chatNodeIds={chatNodeIds}
             />
           ))}
       </div>
@@ -103,13 +117,17 @@ function DiagramView({
   expansion,
   openNodeId,
   onOpenNode,
+  onChatNode,
+  chatNodeIds,
 }: {
   graph: Diagram;
-  findings: Map<string, NodeFindings>;
+  findings: Map<string, NodeFindings<Finding>>;
   userLayout: UserLayout;
   expansion: Expansion;
   openNodeId: string | null;
   onOpenNode: ((node: DiagramNode) => void) | undefined;
+  onChatNode: ((node: DiagramNode) => void) | undefined;
+  chatNodeIds: ReadonlySet<string> | undefined;
 }): JSX.Element {
   return (
     <>
@@ -124,6 +142,8 @@ function DiagramView({
           openNodeId={openNodeId}
           onOpen={onOpenNode}
           onExpand={expansion.start}
+          onChat={onChatNode}
+          chatNodeIds={chatNodeIds}
           expandingId={expansion.pending?.node.id ?? null}
         />
       </Suspense>

@@ -20,7 +20,8 @@ import {
 } from 'react';
 
 import { errorMessage } from '../shared/errors';
-import type { Diagram, DiagramLayout, DiagramNode } from './api';
+import type { NodeFindings } from '../shared/nodeFindings';
+import type { Diagram, DiagramLayout, DiagramNode, Finding } from './api';
 import { DetailControls, ZoomWatch } from './DetailControls';
 import { diagramEdges, focusOf } from './diagramEdges';
 import { useFit } from './diagramFit';
@@ -55,7 +56,6 @@ import {
   MIN_FIT_ZOOM_GROUPED,
   reanchor,
 } from './mapView';
-import type { NodeFindings } from './nodeFindings';
 import { useTween } from './useTween';
 
 const EMPTY_LAYOUT: DiagramLayout = { positions: {}, layers: {}, groups: {} };
@@ -64,7 +64,7 @@ const DRAG_THRESHOLD = 4;
 
 // The laid-out diagram (lazy chunk: React Flow + ELK). `loading` shows while ELK runs the
 // first time; later layouts (after an expansion) keep the old picture until the new one is ready.
-// `findings`: review findings per node id (web/nodeFindings.ts).
+// `findings`: review findings per node id (shared/nodeFindings.ts).
 // Nodes sit in their layer's lane (#23), inside their group's box. Cards can be dragged: the
 // drop is reported through `onLayoutChange` (position, and the lane/group it landed in), and
 // `layout` (the user's saved layout) wins over the automatic one. `refitKey` changes re-frame
@@ -79,17 +79,21 @@ export function DiagramCanvas({
   openNodeId = null,
   onOpen,
   onExpand,
+  onChat,
+  chatNodeIds,
   expandingId = null,
 }: {
   graph: Diagram;
   layout?: DiagramLayout;
   onLayoutChange?: (layout: DiagramLayout) => void;
   refitKey?: number;
-  findings?: Map<string, NodeFindings>;
+  findings?: Map<string, NodeFindings<Finding>>;
   loading: ReactNode;
   openNodeId?: string | null;
   onOpen?: ((node: DiagramNode) => void) | undefined;
   onExpand?: (node: DiagramNode) => void;
+  onChat?: ((node: DiagramNode) => void) | undefined;
+  chatNodeIds?: ReadonlySet<string> | undefined; // nodes with a chat thread (#45)
   expandingId?: string | null;
 }): JSX.Element {
   const flow = useRef<ReactFlowInstance<FlowNode> | null>(null);
@@ -281,6 +285,8 @@ export function DiagramCanvas({
           findings: findings?.get(n.id),
           onOpen: open,
           onExpand,
+          onChat,
+          hasChat: chatNodeIds?.has(n.id) ?? false,
         },
       })),
     ];
@@ -292,6 +298,8 @@ export function DiagramCanvas({
     expandingId,
     open,
     onExpand,
+    onChat,
+    chatNodeIds,
     onLayoutChange,
     findings,
     findingsOpen,

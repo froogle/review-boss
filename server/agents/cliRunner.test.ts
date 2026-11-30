@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { consolidationSpec } from '../consolidation';
 import { explainSpec } from '../explain';
 import { isJsonObject, parseJson, parseJsonObject } from '../json';
+import { nodeChatSpec } from '../nodeChat';
 import { baseMapSpec } from '../review/architectureMap';
 import { CARTOGRAPHER, cartographerSpec } from '../review/cartographer';
 import { applyAgentConfig } from '../review/config';
@@ -153,6 +154,7 @@ describe('CLI AgentRunner', () => {
       expandSpec(),
       explainSpec(),
       matchSpec(),
+      nodeChatSpec(),
     ];
     expect(specs.filter((s) => s.model === 'haiku').length).toBeGreaterThanOrEqual(4);
     const { spawn, runner: r } = runner();

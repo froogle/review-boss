@@ -9,6 +9,7 @@ import {
   type ReviewThread,
   type Session,
 } from './api';
+import { useChatTurns } from './chatTurns';
 import { CodePane } from './CodePane';
 import { type DraftsApi, useDrafts } from './draftQueue';
 import { DraftsPanel } from './DraftsPanel';
@@ -151,9 +152,9 @@ function SessionMain({
   focus: ReviewFocus;
 }) {
   // Changed node -> its changed files as diffs; unchanged node (or a changed node whose files
-  // don't match the diff) -> its files read-only.
+  // don't match the diff) -> its files read-only. From its 💬, on the Chat tab (#42).
   const openNode = useCallback(
-    (node: DiagramNode) => {
+    (node: DiagramNode, chat = false) => {
       const inPr = new Map((files ?? []).map((f) => [f.path, f]));
       const tabOf = (path: string): CodeTab => {
         const diff = inPr.get(path);
@@ -161,10 +162,14 @@ function SessionMain({
       };
       const changedTabs = node.files.filter((p) => inPr.has(p)).map(tabOf);
       const tabs = node.changed && changedTabs.length > 0 ? changedTabs : node.files.map(tabOf);
-      open({ title: node.label, tabs, active: tabs[0]?.path ?? '', nodeId: node.id });
+      const target = { title: node.label, tabs, active: tabs[0]?.path ?? '', nodeId: node.id };
+      open(chat ? { ...target, chat: 'selected' } : target);
     },
     [files, open],
   );
+  const chatNode = useCallback((node: DiagramNode) => openNode(node, true), [openNode]);
+  const chatNodes = useChatNodeIds(sessionId);
+  const chat = useChatTurns(sessionId, chatNodes.changed);
   // The diagram leaves out findings whose draft was suppressed (#22), so it sees those drafts too.
   const diagramDrafts = useMemo(
     () => [...drafts.drafts, ...drafts.suppressed],
@@ -176,13 +181,52 @@ function SessionMain({
         sessionId={sessionId}
         openNodeId={code?.nodeId ?? null}
         onOpenNode={openNode}
+        onChatNode={chatNode}
+        chatNodeIds={chatNodes.ids}
+        onMapChange={chatNodes.reload}
         drafts={diagramDrafts}
       />
       {code && (
-        <CodePane sessionId={sessionId} files={files ?? []} threads={threads} drafts={drafts} />
+        <CodePane
+          sessionId={sessionId}
+          files={files ?? []}
+          threads={threads}
+          drafts={drafts}
+          chat={chat}
+        />
       )}
     </main>
   );
+}
+
+// The nodes of the session's map with a chat thread (#45): loaded with each map (`reload`), then
+// kept up to date by the Chat tab (`changed`: a first answer adds its node, Clear removes it).
+// Each load or change bumps `version`; a list that comes back after a newer load or change is
+// out of date and dropped.
+function useChatNodeIds(sessionId: number) {
+  const [ids, setIds] = useState<ReadonlySet<string>>(() => new Set());
+  const version = useRef(0);
+  const reload = useCallback(() => {
+    const v = ++version.current;
+    getJson<{ nodeIds: string[] }>(`/api/sessions/${sessionId}/diagram/chat`).then(
+      ({ nodeIds }) => {
+        if (version.current === v) setIds(new Set(nodeIds));
+      },
+      () => {
+        // Ignored: the dots are a hint, and the map works without them.
+      },
+    );
+  }, [sessionId]);
+  const changed = useCallback((nodeId: string, has: boolean) => {
+    version.current++;
+    setIds((old) => {
+      const next = new Set(old);
+      if (has) next.add(nodeId);
+      else next.delete(nodeId);
+      return next;
+    });
+  }, []);
+  return { ids, reload, changed };
 }
 
 // After a rebase the drafts have moved (or been flagged) and the open file's diff is stale.

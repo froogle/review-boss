@@ -8,12 +8,12 @@ import {
 } from '@xyflow/react';
 import type { JSX } from 'react';
 
-import type { DiagramNode } from './api';
+import type { NodeFindings } from '../shared/nodeFindings';
+import type { DiagramNode, Finding } from './api';
 import { type GroupBox, type Lane, NODE_HEIGHT, NODE_WIDTH } from './diagramLayout';
 import { type Summary, summaryId } from './diagramLod';
 import { FindingBadges } from './FindingBadges';
 import { KindIcon } from './KindIcon';
-import type { NodeFindings } from './nodeFindings';
 import { Spinner } from './Spinner';
 
 // The React Flow nodes of the diagram: lanes, group boxes, collapsed groups and the cards.
@@ -25,9 +25,11 @@ type NodeData = DiagramNode & {
   findingsOpen: false | 'below' | 'above'; // this node's findings list is open (one at a time)
   onToggleFindings: (id: string, above: boolean) => void;
   onCloseFindings: () => void;
-  findings?: NodeFindings | undefined;
+  findings?: NodeFindings<Finding> | undefined;
   onOpen?: (node: DiagramNode) => void;
   onExpand?: ((node: DiagramNode) => void) | undefined;
+  onChat?: ((node: DiagramNode) => void) | undefined;
+  hasChat: boolean; // the node has a chat thread: its 💬 shows a dot (#45)
 };
 export type ComponentNodeType = Node<NodeData & Record<string, unknown>, 'component'>;
 export type LaneNodeType = Node<Lane & { first: boolean } & Record<string, unknown>, 'lane'>;
@@ -291,6 +293,17 @@ function ComponentNode({ data }: NodeProps<ComponentNodeType>): JSX.Element {
           onClick={() => data.onExpand?.(node)}
         >
           {data.expanding ? <Spinner /> : '+'}
+        </button>
+      )}
+      {data.onChat && (
+        <button
+          className={`diagram-chat nopan nodrag${data.hasChat ? ' has-chat' : ''}`}
+          aria-label={`Chat about ${data.label}${data.hasChat ? ' (has a conversation)' : ''}`}
+          title="Ask Claude about this component"
+          onClick={() => data.onChat?.(node)}
+        >
+          💬
+          {data.hasChat && <span className="dot diagram-chat-dot" aria-hidden />}
         </button>
       )}
       <Handles handles={HANDLES.slice(3)} card />

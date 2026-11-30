@@ -943,11 +943,42 @@ button.card:hover:not(:disabled) {
 }
 .react-flow__node:hover .diagram-expand,
 .diagram-expand:focus-visible,
-.diagram-expand:has(.spinner) {
+.diagram-expand:has(.spinner),
+.react-flow__node:hover .diagram-chat,
+.diagram-chat:focus-visible {
   opacity: 1;
+}
+/* Node chat (#42): the 💬 beside the "+", styled like it */
+.diagram-chat {
+  position: absolute;
+  bottom: -11px;
+  left: calc(50% + 28px);
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: var(--fs-xs);
+  line-height: 1;
+  background: var(--surface-raised);
+  border-color: var(--border-strong);
+  opacity: 0;
+  z-index: 1;
 }
 .diagram-expand:has(.spinner) {
   color: var(--status-working);
+}
+/* A node with a chat thread (#45): its 💬 stays visible, with an accent dot */
+.diagram-chat.has-chat {
+  opacity: 1;
+}
+.diagram-chat-dot {
+  --c: var(--accent);
+  position: absolute;
+  top: -2px;
+  right: -2px;
 }
 /* Expansion progress / failure, floating over the canvas */
 .diagram-toast {
@@ -2896,7 +2927,7 @@ ul.rules-used code {
   font-size: var(--fs-read);
   line-height: var(--lh-read);
 }
-.explain-progress {
+.agent-progress {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -2905,6 +2936,74 @@ ul.rules-used code {
 }
 .explain-error p {
   margin: 0 0 var(--sp-2);
+}
+
+/* Node chat (#42): the code pane's Chat tab */
+.node-chat {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-3);
+}
+.node-chat-turns {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: var(--sp-3);
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  font-size: var(--fs-read);
+  line-height: var(--lh-read);
+}
+.node-chat-turn.user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-raised);
+  border-radius: var(--radius);
+}
+.node-chat-turn.user p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+/* #44: where the PR head moved between two turns */
+.node-chat-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.node-chat-divider::before,
+.node-chat-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.node-chat-progress,
+.node-chat-error,
+.node-chat-form {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0 var(--sp-3);
+}
+.node-chat-error p {
+  margin: 0;
+}
+.node-chat-form {
+  align-items: flex-end;
+}
+.node-chat-form textarea {
+  flex: 1;
+  min-height: 4em;
+  resize: vertical;
 }
 
 /* Re-run everything (#33): button beside the Agents heading; confirm + progress in the sidebar */

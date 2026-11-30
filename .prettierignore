@@ -10,6 +10,7 @@ test/fixtures/
 
 # Local agent state, not project source
 .claude/
+.eng-team/
 
 # Bundled reviewer rule packs: read at runtime and sent to agents verbatim
 server/review/default-rules/
