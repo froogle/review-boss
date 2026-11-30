@@ -174,12 +174,12 @@ export async function isOwnPr(deps: PostingDeps, session: Session): Promise<bool
   }
 }
 
-// Every draft a post names must be one the preview could include: accepted, not stale, and
-// named once.
+// Every draft a post names must be one the preview could include: accepted, not stale, not a
+// follow-up (#23), and named once.
 function checkDraftsUnchanged(db: Db, session: Session, ids: number[]): void {
   const postable = new Set(
     listDrafts(db, session.id)
-      .filter((d) => d.state === 'accepted' && !d.stale)
+      .filter((d) => d.state === 'accepted' && !d.stale && d.followUp === null)
       .map((d) => d.id),
   );
   if (new Set(ids).size !== ids.length || ids.some((id) => !postable.has(id)))

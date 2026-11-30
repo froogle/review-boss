@@ -141,11 +141,11 @@ export class RunDriver {
   // The agent's brief, with the rules sent and the model recorded on the run and the user's extra
   // instructions added to the prompt. undefined = the run is over (it failed, or there is nothing
   // to review against) or the server is stopping.
-  async prepare<T>(
-    brief: () => Promise<Brief<T>>,
+  async prepare<B extends Brief<unknown>>(
+    brief: () => Promise<B>,
     extraInstructions: string | null,
-  ): Promise<Brief<T> | undefined> {
-    let ready: Brief<T>;
+  ): Promise<B | undefined> {
+    let ready: B;
     try {
       const b = await brief();
       // Nothing to review against (Domain without domain rules): record it instead of a false pass.

@@ -98,14 +98,17 @@ const diffs: Record<string, object> = {
 };
 
 const comment = (id: number, body: string) => ({
-  id,
+  id: String(id),
   author: 'alice',
   body,
   createdAt: '2026-11-27T10:00:00Z',
   url: `https://github.com/acme/widgets/pull/7#discussion_r${id}`,
 });
 const thread = (id: number, rest: object) => ({
-  id,
+  id: String(id),
+  nodeId: `PRRT_${id}`,
+  resolved: false,
+  fileLevel: false,
   path: 'src/app.ts',
   line: 1,
   startLine: null,
@@ -120,6 +123,8 @@ const threads = [
   thread(20, { side: 'LEFT', line: 1, comments: [comment(20, 'Old typo')] }),
   thread(30, { path: 'feature.ts' }),
   thread(40, { outdated: true, line: 9, comments: [comment(40, 'Was wrong here')] }),
+  // On the whole file (stored at line 1): not a line of the diff, and not outdated (#23).
+  thread(50, { fileLevel: true, comments: [comment(50, 'Split this file')] }),
 ];
 
 function stubApi() {
@@ -254,6 +259,7 @@ describe('session view', () => {
       'https://github.com/acme/widgets/pull/7#discussion_r40',
     );
     expect(within(outdated).queryByRole('textbox')).toBeNull();
+    expect(outdated.textContent).not.toContain('Split this file');
   });
 
   it('shows GitHub comments collapsed, all or hidden, and remembers the choice', async () => {

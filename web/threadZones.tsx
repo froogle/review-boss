@@ -148,7 +148,7 @@ export function useThreadZones(
         />
       </>,
       node,
-      String(t.id),
+      t.id,
     ),
   );
 }

@@ -234,6 +234,26 @@ describe('agent sidebar', () => {
     expect(carto.textContent).not.toContain('finding');
   });
 
+  it('shows the follow-up agent (#23) with what it answered, without a verdict or findings', () => {
+    render(<AgentSidebar sessionId={1} />);
+    FakeEventSource.at(0).emit('runs', [
+      run,
+      {
+        ...run,
+        id: 3,
+        agentKey: 'follow-up',
+        name: 'Follow-up',
+        status: 'done',
+        verdict: null,
+        summary: 'Answered 2 of 2 threads',
+      },
+    ]);
+    const followUp = screen.getByRole('article', { name: 'Follow-up' });
+    expect(followUp.textContent).toContain('Answered 2 of 2 threads');
+    expect(followUp.textContent).not.toContain('finding');
+    expect(followUp.textContent).not.toContain('blocker');
+  });
+
   it('closes the stream on unmount', () => {
     const { unmount } = render(<AgentSidebar sessionId={1} />);
     unmount();

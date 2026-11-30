@@ -166,6 +166,7 @@ function AgentCard({
 }) {
   const c = colour(run);
   const map = run.agentKey === 'cartographer'; // draws the diagram; has no findings
+  const followUp = run.agentKey === 'follow-up'; // writes follow-ups (#23), not findings
   const status = map && run.status === 'done' ? 'Map ready' : statusLabel(run);
   const active = run.status === 'queued' || run.status === 'working';
   return (
@@ -194,6 +195,7 @@ function AgentCard({
           {run.status === 'done' &&
             run.verdict !== 'no-rules' &&
             !map &&
+            !followUp &&
             ` · ${run.findings.length} finding${run.findings.length === 1 ? '' : 's'}`}
         </span>
         <span className="card-sub">{formatTokens(run.inputTokens + run.outputTokens)} tokens</span>

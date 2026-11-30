@@ -74,7 +74,9 @@ const draftFor = (f: Finding, state: Draft['state']): Draft => ({
   githubCommentId: null,
   duplicateOfDraftId: null,
   duplicateOfThreadId: null,
+  followUp: null,
   duplicateOf: null,
+  thread: null,
   severity: f.severity,
 });
 

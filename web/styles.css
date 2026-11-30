@@ -2363,6 +2363,16 @@ ul.review-cards > li + li {
 .badge.origin-you {
   --c: var(--accent);
 }
+.badge.origin-follow-up {
+  --c: var(--accent);
+}
+/* A follow-up's GitHub thread, inline in its card (#23) */
+.follow-up-thread {
+  list-style: none;
+  margin: 0;
+  padding: var(--sp-1) var(--sp-3);
+  border-left: 2px solid var(--border);
+}
 /* Filled severity badge on cards */
 .badge.badge-solid {
   background: var(--c);

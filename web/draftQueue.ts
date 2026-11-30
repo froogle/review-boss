@@ -10,8 +10,10 @@ export const where = (file: string, { line, endLine }: LineRange): string =>
   endLine === line ? `${file}:${line}` : `${file}:${line}–${endLine}`;
 
 export interface DraftsApi {
-  drafts: Draft[]; // every draft but the suppressed ones, which are kept apart (#22)
-  suppressed: Draft[]; // findings the matching agent judged repeats of a prior issue
+  drafts: Draft[]; // every draft but the suppressed ones and the follow-ups, which are kept apart
+  suppressed: Draft[]; // findings the matching agent judged repeats of a prior issue (#22)
+  // Replies to pushback on the user's GitHub threads (#23): not on a diff line, not posted yet.
+  followUps: Draft[];
   restore: (id: number) => Promise<void>; // a suppressed draft becomes a suggestion
   loadError: string | null;
   reload: () => void;
@@ -25,8 +27,12 @@ export interface DraftsApi {
 // change. A finished run has just added its suggested drafts, so every `done` run event reloads.
 export function useDrafts(sessionId: number): DraftsApi {
   const [all, setDrafts] = useState<Draft[]>([]);
-  const drafts = useMemo(() => all.filter((d) => d.state !== 'suppressed'), [all]);
+  const drafts = useMemo(
+    () => all.filter((d) => d.state !== 'suppressed' && d.followUp === null),
+    [all],
+  );
   const suppressed = useMemo(() => all.filter((d) => d.state === 'suppressed'), [all]);
+  const followUps = useMemo(() => all.filter((d) => d.followUp !== null), [all]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const base = `/api/sessions/${sessionId}/drafts`;
 
@@ -59,6 +65,7 @@ export function useDrafts(sessionId: number): DraftsApi {
   return {
     drafts,
     suppressed,
+    followUps,
     restore: (id: number) => setState(id, 'suggested'),
     loadError,
     reload,

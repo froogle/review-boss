@@ -35,8 +35,9 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
     async (req, reply) => {
       const session = await getSession(db, req.params.id);
       if (!session) return reply.code(404).send({ error: 'No such session' });
-      // Drafts a rebase flagged (stale) point at lines of an older head, so they aren't posted.
-      const drafts = listDrafts(db, session.id).filter((d) => !d.stale);
+      // Drafts a rebase flagged (stale) point at lines of an older head, so they aren't posted;
+      // follow-ups are replies in threads, not posted with the review yet (#23).
+      const drafts = listDrafts(db, session.id).filter((d) => !d.stale && d.followUp === null);
       const preview = await buildPreviewFromDrafts(
         drafts,
         await previewContext(postingDeps, session),
@@ -63,7 +64,10 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       if (agentRuns.running(session.id))
         return reply.code(409).send({ error: 'Reviewers are still running' });
       const signal = requestSignal(agentRuns, reply.raw, session.id);
-      const drafts = listDrafts(db, session.id).filter((d) => d.state === 'accepted' && !d.stale);
+      // Follow-ups are never consolidated: not merged, rewritten or mentioned (#23).
+      const drafts = listDrafts(db, session.id).filter(
+        (d) => d.state === 'accepted' && !d.stale && d.followUp === null,
+      );
       const previewCtx = await previewContext(postingDeps, session);
       if (drafts.length === 0) return renderPreview([], '', previewCtx);
 

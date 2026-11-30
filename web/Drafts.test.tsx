@@ -89,7 +89,9 @@ const draft = (over: Partial<Draft>): Draft => ({
   githubCommentId: null,
   duplicateOfDraftId: null,
   duplicateOfThreadId: null,
+  followUp: null,
   duplicateOf: null,
+  thread: null,
   ...over,
 });
 
@@ -583,5 +585,145 @@ describe('suppressed drafts (#22)', () => {
 
     await within(await screen.findByRole('list', { name: 'Draft queue' })).findByRole('listitem');
     expect(screen.queryByRole('group', { name: /suppressed/ })).toBeNull();
+  });
+});
+
+describe('follow-ups (#23)', () => {
+  const comment = (id: string, author: string, body: string) => ({
+    id,
+    author,
+    body,
+    createdAt: '2026-11-27T10:00:00Z',
+    url: `https://github.com/acme/widgets/pull/7#discussion_r${id}`,
+  });
+  const thread = {
+    missing: false as const,
+    url: 'https://github.com/acme/widgets/pull/7#discussion_r101',
+    path: 'src/app.ts',
+    line: 2,
+    startLine: null,
+    fileLevel: false,
+    resolved: false,
+    outdated: false,
+    comments: [
+      comment('101', 'me', 'Rename **x**.'),
+      comment('102', 'octocat', 'No, it is fine. <img src="x" onerror="alert(1)">'),
+      comment('103', 'octocat', 'And another thing.'),
+    ],
+    answering: '102',
+  };
+  // Fresh each time: the stub server changes the drafts it is given.
+  const followUp = (over: Partial<Draft> = {}): Draft =>
+    draft({
+      id: 7,
+      origin: 'agent',
+      agentRunId: 3,
+      agentKey: 'follow-up',
+      agentName: 'Follow-up',
+      state: 'suggested',
+      line: 2,
+      endLine: 2,
+      onDiff: false,
+      body: 'Fair point, thanks.',
+      followUp: { threadNodeId: 'PRRT_1', commentId: '102' },
+      thread,
+      ...over,
+    });
+  const group = () => screen.findByRole('region', { name: 'Follow-ups (1)' });
+
+  it('lists follow-ups apart, with the Follow-up badge, the thread inline and a link to it on GitHub', async () => {
+    stubApi([draft({ id: 4, body: 'mine' }), followUp()]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const fu = await group();
+    const [card] = within(fu).getAllByRole('listitem');
+    if (!card) throw new Error('expected a follow-up card');
+    expect(within(card).getByText('Follow-up', { selector: '.badge' })).toBeTruthy();
+    expect(card.textContent).toContain('Fair point, thanks.');
+    const replies = within(card).getByRole('list', { name: 'Thread' });
+    expect(
+      within(replies)
+        .getAllByRole('listitem')
+        .map((c) => c.textContent),
+    ).toEqual([
+      expect.stringMatching(/^me.*Rename x\./),
+      expect.stringMatching(/^octocat.*replying to this.*No, it is fine\./),
+      expect.stringMatching(/^octocat.*And another thing\./),
+    ]);
+    expect(within(replies).getByText('x').tagName).toBe('STRONG'); // Markdown
+    expect(card.querySelector('img')).toBeNull(); // raw HTML is not rendered
+    const link = within(card).getByRole('link', { name: 'View thread on GitHub' });
+    expect(link.getAttribute('href')).toBe(thread.url);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toContain('noopener');
+    expect(card.textContent).toContain('src/app.ts:2');
+    // Not in the queue, the posting count or the code's decorations.
+    expect(
+      within(queue())
+        .getAllByRole('listitem')
+        .map((c) => c.textContent),
+    ).toEqual([expect.stringContaining('mine')]);
+    expect(screen.getByText(/drafts will be posted/).textContent).toBe(
+      '1 of 1 drafts will be posted',
+    );
+    const editor = await openFile(/src\/app\.ts/);
+    expect(
+      within(within(editor).getByRole('list', { name: 'Decorations' }))
+        .queryAllByRole('listitem')
+        .map((li) => li.textContent),
+    ).toEqual(['1-1 on']);
+  });
+
+  it('accepts, discards and edits a follow-up like any draft', async () => {
+    const fetchMock = stubApi([followUp()]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+    const fu = await group();
+
+    await userEvent.click(within(fu).getByRole('button', { name: 'Accept' }));
+    expect(await within(fu).findByText('accepted')).toBeTruthy();
+    await userEvent.click(within(fu).getByRole('button', { name: /Undo/ }));
+    await userEvent.click(await within(fu).findByRole('button', { name: 'Discard' }));
+    expect(await within(fu).findByText('discarded')).toBeTruthy();
+
+    const patches = fetchMock.mock.calls
+      .filter(([url, init]) => url === '/api/sessions/1/drafts/7' && init?.method === 'PATCH')
+      .map(([, init]) => sentBody(init));
+    expect(patches).toEqual([
+      '{"state":"accepted"}',
+      '{"state":"suggested"}',
+      '{"state":"discarded"}',
+    ]);
+    expect(screen.getByRole('region', { name: 'Follow-ups (1)' })).toBeTruthy();
+  });
+
+  it('shows a comment on a whole file by its path alone, and a thread since resolved', async () => {
+    stubApi([
+      followUp({
+        line: 1,
+        endLine: 1,
+        thread: { ...thread, fileLevel: true, line: 1, resolved: true },
+      }),
+    ]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    const card = within(await group()).getAllByRole('listitem')[0];
+    expect(card?.textContent).toContain('src/app.ts (whole file)');
+    expect(card?.textContent).not.toContain('src/app.ts:1');
+    expect(within(card ?? document.body).getByText('resolved').className).toContain('badge');
+  });
+
+  it('says so when the thread is no longer on the PR', async () => {
+    stubApi([followUp({ thread: { missing: true } })]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    expect((await group()).textContent).toContain('The thread is no longer on the PR.');
+  });
+
+  it('shows no follow-ups section when there are none', async () => {
+    stubApi([draft({ id: 4, body: 'mine' })]);
+    render(<SessionView session={session} onClosed={() => {}} />);
+
+    await within(await screen.findByRole('list', { name: 'Draft queue' })).findByRole('listitem');
+    expect(screen.queryByRole('region', { name: /Follow-ups/ })).toBeNull();
   });
 });

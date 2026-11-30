@@ -5,6 +5,7 @@ import {
   addDraft,
   deleteDraft,
   describeDuplicate,
+  describeThread,
   type Draft,
   type DraftView,
   getDraft,
@@ -38,6 +39,7 @@ export function registerDraftRoutes(app: FastifyInstance, ctx: RouteContext): vo
     ...d,
     agentName: d.agentRunId === null ? null : (agentRuns.get(d.agentRunId)?.name ?? null),
     duplicateOf: describeDuplicate(db, d),
+    thread: describeThread(db, d),
   });
 
   app.get<{ Params: { id: number } }>(

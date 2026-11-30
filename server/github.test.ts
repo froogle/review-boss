@@ -36,30 +36,31 @@ const ghPr = {
   isDraft: false,
 };
 
-// Review comments in the shape of GitHub's pulls/<n>/comments: a thread's first comment, and a
-// reply by a deleted user on an outdated line.
-const ghComment = {
-  id: 1,
-  path: 'feature.ts',
-  line: 4,
-  start_line: 2,
-  side: 'RIGHT',
-  original_line: 4,
-  user: { login: 'octocat' },
-  body: 'Is this needed?',
-  created_at: '2026-11-27T10:00:00Z',
-  html_url: 'https://github.com/acme/widgets/pull/7#discussion_r1',
-};
-const ghReply = {
-  ...ghComment,
-  id: 2,
-  in_reply_to_id: 1,
-  line: null,
-  start_line: null,
-  user: null,
-  body: 'Yes.',
-  html_url: 'https://github.com/acme/widgets/pull/7#discussion_r2',
-};
+// A gh that answers `gh api graphql --input <file>` by the operation named at the start of
+// the file's query, and records each operation with its variables.
+function stubGraphql(answer: (op: string, variables: unknown) => unknown) {
+  const ops: { op: string; variables: unknown }[] = [];
+  const { exec, calls } = stubExec((args) => {
+    expect(args.slice(0, 3)).toEqual(['api', 'graphql', '--input']);
+    const request = parseJson(readFileSync(args[3] ?? '', 'utf8'));
+    if (!isJsonObject(request) || typeof request['query'] !== 'string')
+      throw new Error('not a GraphQL request');
+    const op = /^(?:query|mutation) (\w+)/.exec(request['query'])?.[1] ?? '?';
+    ops.push({ op, variables: request['variables'] });
+    return answer(op, request['variables']);
+  });
+  return { exec, calls, ops, names: () => ops.map((o) => o.op) };
+}
+
+// How gh fails when GitHub answers a GraphQL request with errors: the body on stdout, exit 1.
+const graphqlFailure = (...messages: string[]) =>
+  Object.assign(new Error('Command failed: gh api graphql'), {
+    stdout: JSON.stringify({
+      data: null,
+      errors: messages.map((message) => ({ type: 'UNPROCESSABLE', message })),
+    }),
+    stderr: `gh: ${messages.join('\n')}\n`,
+  });
 
 describe('ghGitHub', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'review-boss-github-'));
@@ -141,41 +142,189 @@ describe('ghGitHub', () => {
     ]);
   });
 
-  it('reads every page of review comments', async () => {
-    const { exec, calls } = stubExec(() => [[ghComment], [ghReply]]);
-    expect(await ghGitHub(exec, tmp).reviewComments(repo(), 7)).toEqual([ghComment, ghReply]);
-    expect(calls[0]?.args).toEqual([
-      'api',
-      '--paginate',
-      '--slurp',
-      'repos/acme/widgets/pulls/7/comments',
-    ]);
-  });
+  describe('review threads', () => {
+    // GitHub's review threads in GraphQL's shape: a current thread with a reply by a deleted user,
+    // and an outdated thread. Comment ids are beyond 2^53: they must stay text.
+    const ghThreadComment = (id: string, login: string | null, body: string) => ({
+      fullDatabaseId: id,
+      author: login === null ? null : { login },
+      body,
+      createdAt: '2026-11-27T10:00:00Z',
+      url: `https://github.com/acme/widgets/pull/7#discussion_r${id}`,
+    });
+    const page = (nodes: unknown[], hasNextPage = false, endCursor: string | null = null) => ({
+      pageInfo: { hasNextPage, endCursor },
+      nodes,
+    });
+    const ghThread = (over: Record<string, unknown> = {}) => ({
+      id: 'PRRT_1',
+      isResolved: false,
+      isOutdated: false,
+      subjectType: 'LINE',
+      path: 'feature.ts',
+      line: 4,
+      startLine: 2,
+      originalLine: 4,
+      originalStartLine: 2,
+      diffSide: 'RIGHT',
+      comments: page([
+        ghThreadComment('9007199254740993', 'octocat', 'Is this needed?'),
+        ghThreadComment('9007199254740995', null, 'Yes.'),
+      ]),
+      ...over,
+    });
+    const threadsPage = (threads: ReturnType<typeof page>) => ({
+      data: { repository: { pullRequest: { reviewThreads: threads } } },
+    });
 
-  it('rejects a review comment with a mistyped field', async () => {
-    const { exec } = stubExec(() => [[{ ...ghComment, side: 'BOTH' }]]);
-    await expect(ghGitHub(exec, tmp).reviewComments(repo(), 7)).rejects.toThrow(
-      'Unexpected output from gh: side is not LEFT or RIGHT',
-    );
-  });
-
-  describe('posting a review', () => {
-    // A gh that answers `gh api graphql --input <file>` by the operation named at the start of
-    // the file's query, and records each operation with its variables.
-    function stubGraphql(answer: (op: string) => unknown) {
-      const ops: { op: string; variables: unknown }[] = [];
-      const { exec, calls } = stubExec((args) => {
-        expect(args.slice(0, 3)).toEqual(['api', 'graphql', '--input']);
-        const request = parseJson(readFileSync(args[3] ?? '', 'utf8'));
-        if (!isJsonObject(request) || typeof request['query'] !== 'string')
-          throw new Error('not a GraphQL request');
-        const op = /^(?:query|mutation) (\w+)/.exec(request['query'])?.[1] ?? '?';
-        ops.push({ op, variables: request['variables'] });
-        return answer(op);
+    it('reads each thread with its node id, resolved state, lines and comments, ids as text', async () => {
+      const outdated = ghThread({
+        id: 'PRRT_2',
+        isResolved: true,
+        isOutdated: true,
+        line: null,
+        startLine: null,
+        originalLine: 9,
+        originalStartLine: null,
+        diffSide: 'LEFT',
+        comments: page([ghThreadComment('12', 'me', 'Old point')]),
       });
-      return { exec, calls, ops, names: () => ops.map((o) => o.op) };
-    }
+      const { exec, ops } = stubGraphql(() => threadsPage(page([ghThread(), outdated])));
 
+      expect(await ghGitHub(exec, tmp).reviewThreads(repo(), 7)).toEqual([
+        {
+          nodeId: 'PRRT_1',
+          resolved: false,
+          outdated: false,
+          fileLevel: false,
+          path: 'feature.ts',
+          line: 4,
+          startLine: 2,
+          originalLine: 4,
+          originalStartLine: 2,
+          side: 'RIGHT',
+          comments: [
+            {
+              id: '9007199254740993',
+              author: 'octocat',
+              body: 'Is this needed?',
+              createdAt: '2026-11-27T10:00:00Z',
+              url: 'https://github.com/acme/widgets/pull/7#discussion_r9007199254740993',
+            },
+            {
+              id: '9007199254740995',
+              author: null,
+              body: 'Yes.',
+              createdAt: '2026-11-27T10:00:00Z',
+              url: 'https://github.com/acme/widgets/pull/7#discussion_r9007199254740995',
+            },
+          ],
+        },
+        expect.objectContaining({
+          nodeId: 'PRRT_2',
+          resolved: true,
+          outdated: true,
+          line: null,
+          startLine: null,
+          originalLine: 9,
+          originalStartLine: null,
+          side: 'LEFT',
+        }),
+      ]);
+      expect(ops).toEqual([
+        {
+          op: 'ReviewThreads',
+          variables: { owner: 'acme', name: 'widgets', number: 7, after: null },
+        },
+      ]);
+    });
+
+    it('reads a comment on a whole file (no line at all)', async () => {
+      const file = ghThread({
+        subjectType: 'FILE',
+        line: null,
+        startLine: null,
+        originalLine: null,
+        originalStartLine: null,
+      });
+      const { exec } = stubGraphql(() => threadsPage(page([file])));
+      const [thread] = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(thread).toMatchObject({
+        fileLevel: true,
+        outdated: false,
+        line: null,
+        originalLine: null,
+      });
+    });
+
+    it('reads every page of threads, and a PR with none', async () => {
+      const { exec, ops } = stubGraphql((_, variables) =>
+        threadsPage(
+          isJsonObject(variables) && variables['after'] === 'c1'
+            ? page([ghThread({ id: 'PRRT_2' })])
+            : page([ghThread()], true, 'c1'),
+        ),
+      );
+      const threads = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(threads.map((t) => t.nodeId)).toEqual(['PRRT_1', 'PRRT_2']);
+      expect(ops.map((o) => isJsonObject(o.variables) && o.variables['after'])).toEqual([
+        null,
+        'c1',
+      ]);
+
+      // An empty page has no end cursor.
+      const empty = stubGraphql(() => threadsPage(page([])));
+      expect(await ghGitHub(empty.exec, tmp).reviewThreads(repo(), 7)).toEqual([]);
+    });
+
+    it('reads every page of a long thread, so its newest comment is there', async () => {
+      const long = ghThread({
+        comments: page([ghThreadComment('1', 'me', 'First')], true, 'k1'),
+      });
+      const { exec, ops } = stubGraphql((op, variables) => {
+        if (op === 'ReviewThreads') return threadsPage(page([long]));
+        const after = isJsonObject(variables) ? variables['after'] : null;
+        const comments =
+          after === 'k1'
+            ? page([ghThreadComment('2', 'octocat', 'Second')], true, 'k2')
+            : page([ghThreadComment('3', 'octocat', 'Newest')]);
+        return { data: { node: { comments } } };
+      });
+      const [thread] = await ghGitHub(exec, tmp).reviewThreads(repo(), 7);
+      expect(thread?.comments.map((c) => c.body)).toEqual(['First', 'Second', 'Newest']);
+      expect(ops.slice(1)).toEqual([
+        { op: 'ThreadComments', variables: { id: 'PRRT_1', after: 'k1' } },
+        { op: 'ThreadComments', variables: { id: 'PRRT_1', after: 'k2' } },
+      ]);
+    });
+
+    it('rejects a thread with a mistyped field or a comment without an id', async () => {
+      const side = stubGraphql(() => threadsPage(page([ghThread({ diffSide: 'BOTH' })])));
+      await expect(ghGitHub(side.exec, tmp).reviewThreads(repo(), 7)).rejects.toThrow(
+        'Unexpected output from gh: diffSide is not LEFT or RIGHT',
+      );
+      const noId = stubGraphql(() =>
+        threadsPage(
+          page([
+            ghThread({
+              comments: page([{ ...ghThreadComment('1', 'me', 'x'), fullDatabaseId: null }]),
+            }),
+          ]),
+        ),
+      );
+      await expect(ghGitHub(noId.exec, tmp).reviewThreads(repo(), 7)).rejects.toThrow(
+        'Unexpected output from gh: fullDatabaseId is not text',
+      );
+    });
+
+    it("fails with GitHub's message when the query fails", async () => {
+      const { exec } = stubGraphql(() => graphqlFailure('Could not resolve to a PullRequest'));
+      await expect(ghGitHub(exec, tmp).reviewThreads(repo(), 7)).rejects.toThrow(
+        'Could not resolve to a PullRequest',
+      );
+    });
+  });
+  describe('posting a review', () => {
     // GitHub's answers to a post that goes through; each new thread's comment gets the next id.
     // Ids are beyond 2^53, where a JS number would round them: they must stay text throughout.
     function github() {
@@ -206,16 +355,6 @@ describe('ghGitHub', () => {
       const answer = github();
       return (op: string) => (op === failing ? error : answer(op));
     };
-    // How gh fails when GitHub answers a GraphQL request with errors: the body on stdout, exit 1.
-    const graphqlFailure = (...messages: string[]) =>
-      Object.assign(new Error('Command failed: gh api graphql'), {
-        stdout: JSON.stringify({
-          data: null,
-          errors: messages.map((message) => ({ type: 'UNPROCESSABLE', message })),
-        }),
-        stderr: `gh: ${messages.join('\n')}\n`,
-      });
-
     const review = (threads: ReviewPayload['threads'] = []): ReviewPayload => ({
       commitSha: 'abc123',
       event: 'REQUEST_CHANGES',
@@ -480,12 +619,22 @@ describe('withSlugCache', () => {
     const row = db.prepare<[], RepoRow>('SELECT id, path, owner, name FROM repos').get();
     if (!row) throw new Error('the repo row was not inserted');
     const { exec, calls } = stubExec((args) =>
-      args[0] === 'repo' ? { owner: { login: 'acme' }, name: 'widgets' } : [[]],
+      args[0] === 'repo'
+        ? { owner: { login: 'acme' }, name: 'widgets' }
+        : {
+            data: {
+              repository: {
+                pullRequest: {
+                  reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+                },
+              },
+            },
+          },
     );
     const gh = withSlugCache(db, ghGitHub(exec, home));
 
-    await gh.reviewComments(row, 7);
-    await gh.reviewComments(row, 7);
+    await gh.reviewThreads(row, 7);
+    await gh.reviewThreads(row, 7);
 
     expect(calls.map((c) => c.args[0])).toEqual(['repo', 'api', 'api']);
     expect(db.prepare('SELECT owner, name FROM repos').get()).toEqual({

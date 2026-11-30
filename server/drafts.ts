@@ -1,13 +1,15 @@
 import type { Db } from './db';
 import type { Hunk } from './diff';
-import { getReviewThreads } from './reviewThreads';
+import { getReviewThreads, type ReviewComment } from './reviewThreads';
 
 // One entry in the draft comment queue (spec §9). Lines are head-side line numbers at
 // `anchoredSha`. Only `accepted` drafts get posted; `onDiff` decides inline comment vs
 // a `path:line` entry in the review summary. Once its review is posted a draft is `posted` (#20):
 // it is never sent again or changed. A finding the matching agent judged a repeat of a prior issue
 // is `suppressed` (#22), linked to the draft or GitHub thread it repeats; Restore makes it
-// `suggested` and keeps the link, which marks it as one the user restored.
+// `suggested` and keeps the link, which marks it as one the user restored. A follow-up (#23)
+// answers a reply on one of the user's GitHub threads: its file and lines are the thread's, for
+// showing only; it is never stale, never re-anchored, and not posted or consolidated with the rest.
 export interface Draft {
   id: number;
   sessionId: number;
@@ -33,6 +35,8 @@ export interface Draft {
   // GitHub thread by its root comment's id (as text, like githubCommentId). At most one is set.
   duplicateOfDraftId: number | null;
   duplicateOfThreadId: string | null;
+  // A follow-up's thread (node id) and the reply it answers (comment id, as text); null otherwise.
+  followUp: { threadNodeId: string; commentId: string } | null;
 }
 
 // What a suppressed draft repeats, as the drafts panel shows it beside it (#22). `missing`: the
@@ -60,9 +64,30 @@ export type Duplicate =
     }
   | { kind: 'missing'; what: 'draft' | 'thread' };
 
-// A draft as the API sends it, with the name of the agent that suggested it and, when suppressed,
-// what it repeats.
-export type DraftView = Draft & { agentName: string | null; duplicateOf: Duplicate | null };
+// A follow-up's thread as the drafts panel shows it inline (#23), from the session's last fetch:
+// every comment, `answering` the reply it answers. `missing`: the thread is no longer on the PR.
+export type FollowUpThread =
+  | {
+      missing: false;
+      url: string; // the thread on GitHub (its first comment)
+      path: string;
+      line: number;
+      startLine: number | null;
+      fileLevel: boolean;
+      resolved: boolean;
+      outdated: boolean;
+      comments: ReviewComment[];
+      answering: string;
+    }
+  | { missing: true };
+
+// A draft as the API sends it, with the name of the agent that suggested it, what a suppressed
+// one repeats, and a follow-up's thread.
+export type DraftView = Draft & {
+  agentName: string | null;
+  duplicateOf: Duplicate | null;
+  thread: FollowUpThread | null;
+};
 
 export type NewDraft = Omit<
   Draft,
@@ -74,10 +99,12 @@ export type NewDraft = Omit<
   | 'githubCommentId'
   | 'duplicateOfDraftId'
   | 'duplicateOfThreadId'
+  | 'followUp'
 > & {
   findingId?: number | null;
   duplicateOfDraftId?: number | null;
   duplicateOfThreadId?: string | null;
+  followUp?: Draft['followUp'];
 };
 
 // GitHub accepts a (multi-line) inline comment only when both ends sit in the same hunk.
@@ -92,12 +119,28 @@ const SELECT = `SELECT drafts.id, drafts.session_id AS sessionId, drafts.origin,
   CAST(drafts.github_comment_id AS TEXT) AS githubCommentId,
   drafts.duplicate_of_draft_id AS duplicateOfDraftId,
   CAST(drafts.duplicate_of_thread_id AS TEXT) AS duplicateOfThreadId,
-  drafts.anchored_sha != (SELECT head_sha FROM sessions WHERE sessions.id = drafts.session_id) AS stale
+  drafts.follow_up_thread_id AS followUpThreadId,
+  CAST(drafts.follow_up_comment_id AS TEXT) AS followUpCommentId,
+  drafts.follow_up_thread_id IS NULL
+    AND drafts.anchored_sha != (SELECT head_sha FROM sessions WHERE sessions.id = drafts.session_id) AS stale
   FROM drafts LEFT JOIN agent_runs ON agent_runs.id = drafts.agent_run_id
   LEFT JOIN findings ON findings.id = drafts.finding_id`;
 
-type Row = Omit<Draft, 'onDiff' | 'stale'> & { onDiff: 0 | 1; stale: 0 | 1 };
-const fromRow = (r: Row): Draft => ({ ...r, onDiff: r.onDiff === 1, stale: r.stale === 1 });
+type Row = Omit<Draft, 'onDiff' | 'stale' | 'followUp'> & {
+  onDiff: 0 | 1;
+  stale: 0 | 1;
+  followUpThreadId: string | null;
+  followUpCommentId: string | null;
+};
+const fromRow = ({ followUpThreadId, followUpCommentId, ...r }: Row): Draft => ({
+  ...r,
+  onDiff: r.onDiff === 1,
+  stale: r.stale === 1,
+  followUp:
+    followUpThreadId === null || followUpCommentId === null
+      ? null
+      : { threadNodeId: followUpThreadId, commentId: followUpCommentId },
+});
 
 export function getDraft(db: Db, sessionId: number, id: number): Draft | undefined {
   const row = db
@@ -133,8 +176,9 @@ export function addDraft(db: Db, d: NewDraft): Draft {
   const { lastInsertRowid } = db
     .prepare(
       `INSERT INTO drafts (session_id, origin, agent_run_id, finding_id, state, file, line, end_line, body,
-         suggested_fix, anchored_sha, on_diff, duplicate_of_draft_id, duplicate_of_thread_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         suggested_fix, anchored_sha, on_diff, duplicate_of_draft_id, duplicate_of_thread_id,
+         follow_up_thread_id, follow_up_comment_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       d.sessionId,
@@ -151,6 +195,8 @@ export function addDraft(db: Db, d: NewDraft): Draft {
       d.onDiff ? 1 : 0,
       d.duplicateOfDraftId ?? null,
       d.duplicateOfThreadId ?? null,
+      d.followUp?.threadNodeId ?? null,
+      d.followUp?.commentId ?? null, // text into an INTEGER column: stored as the exact integer
     );
   const draft = getDraft(db, d.sessionId, Number(lastInsertRowid));
   if (!draft) throw new Error('The draft just added could not be read back');
@@ -223,19 +269,38 @@ export function describeDuplicate(db: Db, d: Draft): Duplicate | null {
       earlierSession: sessionId !== d.sessionId,
     };
   }
-  const thread = getReviewThreads(db, d.sessionId).find(
-    (t) => String(t.id) === d.duplicateOfThreadId,
-  );
+  const thread = getReviewThreads(db, d.sessionId).find((t) => t.id === d.duplicateOfThreadId);
   const root = thread?.comments[0];
   if (!thread || !root) return { kind: 'missing', what: 'thread' };
   return {
     kind: 'thread',
-    id: String(thread.id),
+    id: thread.id,
     path: thread.path,
     line: thread.line,
     startLine: thread.startLine,
     author: root.author,
     body: root.body,
     url: root.url,
+  };
+}
+
+// A follow-up's thread as last fetched for its session (#23); null for any other draft.
+export function describeThread(db: Db, d: Draft): FollowUpThread | null {
+  if (d.followUp === null) return null;
+  const { threadNodeId, commentId } = d.followUp;
+  const thread = getReviewThreads(db, d.sessionId).find((t) => t.nodeId === threadNodeId);
+  const root = thread?.comments[0];
+  if (!thread || !root) return { missing: true };
+  return {
+    missing: false,
+    url: root.url,
+    path: thread.path,
+    line: thread.line,
+    startLine: thread.startLine,
+    fileLevel: thread.fileLevel,
+    resolved: thread.resolved,
+    outdated: thread.outdated,
+    comments: thread.comments,
+    answering: commentId,
   };
 }

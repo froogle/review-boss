@@ -4,6 +4,7 @@ import { errorMessage } from '../shared/errors';
 import type { Draft, LineRange } from './api';
 import { DraftControls } from './DraftControls';
 import { type DraftsApi, isDecided, postableCount, queueOrder, where } from './draftQueue';
+import { Markdown } from './Markdown';
 import { Chevron, Location, OpenInCodeView, ReviewCardHead, splitTitle } from './ReviewCard';
 import { useReviewFocus } from './reviewFocus';
 import { firstLine } from './ReviewThreadView';
@@ -93,6 +94,17 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         {undecided.map(card)}
         {yours.map(card)}
       </ul>
+      {drafts.followUps.length > 0 && (
+        // Replies to pushback on your GitHub threads (#23): not on a diff line, not posted yet.
+        <section aria-label={`Follow-ups (${drafts.followUps.length})`} className="stack">
+          <h3>Follow-ups ({drafts.followUps.length})</h3>
+          <ul aria-label="Follow-ups" className="rows review-cards">
+            {drafts.followUps.map((d) => (
+              <FollowUpCard key={d.id} draft={d} drafts={drafts} />
+            ))}
+          </ul>
+        </section>
+      )}
       {decided.length > 0 && (
         // Folded by default; open while one of them is current.
         <details
@@ -130,6 +142,45 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         </details>
       )}
     </section>
+  );
+}
+
+// A follow-up (#23): your reply to pushback on one of your GitHub threads, shown with the thread
+// (the reply it answers marked) and a link to it on GitHub. A comment on a whole file has no line.
+function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi }): JSX.Element {
+  const t = d.thread;
+  return (
+    <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
+      <ReviewCardHead
+        badge={<span className="badge origin-follow-up">Follow-up</span>}
+        title={null}
+        state={d.state}
+      />
+      <div className="review-card-meta">
+        <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
+        <span className="muted">{d.agentName ?? 'agent'}</span>
+        {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
+        {t && !t.missing && (
+          <a href={t.url} target="_blank" rel="noopener noreferrer">
+            View thread on GitHub
+          </a>
+        )}
+      </div>
+      {!t || t.missing ? (
+        <p className="muted">The thread is no longer on the PR.</p>
+      ) : (
+        <ul aria-label="Thread" className="follow-up-thread">
+          {t.comments.map((c) => (
+            <li key={c.id} className="review-thread-comment">
+              <strong>{c.author}</strong>
+              {c.id === t.answering && <span className="muted"> replying to this</span>}
+              <Markdown>{c.body}</Markdown>
+            </li>
+          ))}
+        </ul>
+      )}
+      <DraftControls draft={d} drafts={drafts} />
+    </li>
   );
 }
 

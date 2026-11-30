@@ -1,6 +1,7 @@
 import type { AgentStatus, TranscriptEntry } from '../agents/runner';
 import type { Db } from '../db';
 import { readStoredJson } from '../json';
+import { FOLLOW_UP } from './followUp';
 import type { Finding, ReviewResult } from './reviewers';
 import type { ReviewerRules } from './rules';
 
@@ -19,7 +20,7 @@ export interface AgentRun {
   // repo map) then 'slice'. null for single-phase agents.
   step: 'base-map' | 'slice' | null;
   // 'blocker' = red, 'clean' = green (spec §6.4); 'no-rules' = skipped for lack of rules
-  // (Domain, spec §5: grey, never green); null until done.
+  // (Domain, spec §5: grey, never green); null until done, and always for a follow-up run (#23).
   verdict: 'blocker' | 'clean' | 'no-rules' | null;
   startedAt: string;
   finishedAt: string | null;
@@ -113,9 +114,12 @@ export function readRun(
   return {
     ...run,
     name: agentName ?? names(row.agentKey),
-    verdict: verdictOf(row.status, rawResult, findings),
+    // A follow-up run answers threads; it doesn't judge the PR (#23).
+    verdict: row.agentKey === FOLLOW_UP.key ? null : verdictOf(row.status, rawResult, findings),
     findings,
-    rulesUsed: rawResult === null ? [] : readStoredJson<ReviewResult>(rawResult).rulesUsed,
+    // Only a reviewer's result has rules (the Cartographer's and the follow-up agent's don't).
+    rulesUsed:
+      rawResult === null ? [] : (readStoredJson<Partial<ReviewResult>>(rawResult).rulesUsed ?? []),
     rulesSent: rulesSent === null ? [] : readStoredJson<SentRule[]>(rulesSent),
   };
 }

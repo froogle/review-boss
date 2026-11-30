@@ -1,5 +1,8 @@
+import { errorMessage } from '../../shared/errors';
 import type { AgentHandle } from '../agents/runner';
 import { runCartographer } from './cartographerRun';
+import { FOLLOW_UP, isFollowUpAgent } from './followUp';
+import { runFollowUp } from './followUpRun';
 import type { Agent, ReviewPlan } from './plan';
 import { runReviewer } from './reviewerRun';
 import { type AgentRunsDeps, type RunControl, RunDriver } from './runDriver';
@@ -72,6 +75,11 @@ export class AgentRuns {
     if ('focus' in agent) {
       const brief = await run.prepare(() => plan.brief(agent), options.extraInstructions);
       if (brief) await runReviewer(run, brief);
+      return;
+    }
+    if (isFollowUpAgent(agent)) {
+      const brief = await run.prepare(() => plan.brief(agent), options.extraInstructions);
+      if (brief) await runFollowUp(run, brief);
       return;
     }
     const brief = await run.prepare(() => plan.brief(agent), options.extraInstructions);
@@ -156,6 +164,22 @@ export class AgentRuns {
       regenerateBaseMap,
     });
     return this.existing(id);
+  }
+
+  // After a Run review has started its agents: starts the follow-up agent (#23) once the plan's
+  // context is gathered, if any thread has pushback, or as a failed run saying why the threads
+  // couldn't be checked. Nothing when the session is closed or the server stops meanwhile, or when
+  // the context itself fails (the other agents' runs report that). Never rejects.
+  async startFollowUp(plan: ReviewPlan): Promise<void> {
+    const signal = this.sessionSignal(plan.session.id);
+    try {
+      const check = await plan.pushback().catch(() => null);
+      if (check === null || signal.aborted || this.isStopped()) return;
+      if ('error' in check || check.threads.length > 0) this.start(plan, FOLLOW_UP);
+    } catch (e) {
+      if (e instanceof ActiveRunError || signal.aborted || this.isStopped()) return;
+      console.error(`Could not start the follow-up agent: ${errorMessage(e)}`);
+    }
   }
 
   // For agents a request waits on (consolidation, explain, expand), which are not agent runs:

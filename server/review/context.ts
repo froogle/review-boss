@@ -1,5 +1,6 @@
 import { matchesGlob } from 'node:path';
 
+import { errorMessage } from '../../shared/errors';
 import type { Db } from '../db';
 import { type Draft, listPrHistory } from '../drafts';
 import type { Exec } from '../exec';
@@ -8,6 +9,7 @@ import { getReviewThreads, type ReviewThread, syncReviewThreads } from '../revie
 import { reviewSubject, type Session } from '../session';
 import { largePrOptions, type RepoConfig } from './config';
 import { renderReviewDiff, type ReviewDiff, reviewDiff } from './largePr';
+import { findPushback, type Pushback } from './pushback';
 import { type DiscoveredRules, discoverRules, type ReviewerRules } from './rules';
 
 // What every reviewer is given up front (spec §6.3).
@@ -22,7 +24,12 @@ export interface ReviewContext {
   priorDrafts: Draft[]; // the PR history's accepted, discarded and posted drafts (#21)
   // The session's agent drafts the user restored from suppressed (#22): kept as not-duplicates.
   restoredDrafts: Draft[];
+  pushback: PushbackCheck; // the threads the follow-up agent answers (#23)
 }
+
+// The threads with pushback, or why they couldn't be checked: only threads fetched just now count
+// (a stored copy may miss the user's latest reply), and the viewer's login must be known.
+export type PushbackCheck = { threads: Pushback[] } | { error: string };
 
 // The states of a prior issue (#21); suggested and suppressed drafts were never decided.
 const PRIOR_STATES = new Set<Draft['state']>(['accepted', 'discarded', 'posted']);
@@ -48,7 +55,8 @@ export async function gatherContext(
   const rules = await discoverRules(exec, session.worktreePath, session.baseSha, changedPaths);
   const diff = await reviewDiff(range, largePrOptions(config));
   const history = listPrHistory(db, session.id);
-  const priorDrafts = history.filter((d) => PRIOR_STATES.has(d.state));
+  // A follow-up is a reply in a thread, not an issue of its own: the thread is the prior issue.
+  const priorDrafts = history.filter((d) => d.followUp === null && PRIOR_STATES.has(d.state));
   const restoredDrafts = history.filter(
     (d) =>
       d.sessionId === session.id &&
@@ -64,6 +72,7 @@ export async function gatherContext(
       threads: [],
       priorDrafts,
       restoredDrafts,
+      pushback: { threads: [] },
       diff,
       rules,
     };
@@ -83,16 +92,21 @@ export async function gatherContext(
   }
 
   let threads: ReviewThread[];
+  let pushback: PushbackCheck;
   try {
     threads = await syncReviewThreads({ db, github }, repo, session);
-  } catch {
+    const viewer = await github.viewer(repo);
+    pushback = { threads: findPushback(threads, viewer, history) };
+  } catch (e) {
     threads = getReviewThreads(db, session.id); // last fetched copy, if any
+    pushback = { error: errorMessage(e) };
   }
 
   return {
     threads,
     priorDrafts,
     restoredDrafts,
+    pushback,
     title: pr.title,
     body: pr.body,
     linkedIssues,
@@ -115,7 +129,7 @@ async function changedPathsBothSides(exec: Exec, session: Session): Promise<stri
 }
 
 // The rules section: how to read the rules, what was cut to fit, then each rule.
-function renderRules({ rules: list, missing, skipped }: ReviewerRules): string {
+export function renderRules({ rules: list, missing, skipped }: ReviewerRules): string {
   const truncated = list.filter((r) => r.truncated).map((r) => r.name);
   return [
     'Rules are listed highest precedence first. Project rules win over the bundled defaults wherever they conflict. Cite rules in `rulesUsed` by their `name` and `source`.',
@@ -202,7 +216,7 @@ function renderPriorIssues({ priorDrafts, threads }: ReviewContext): string {
 // The prior drafts that stand for themselves: a posted draft whose GitHub thread is listed is left
 // out, since the thread says the same (#21, and the matching agent's candidates, #22).
 export function standingDrafts(priorDrafts: Draft[], threads: ReviewThread[]): Draft[] {
-  const threadIds = new Set(threads.map((t) => String(t.id)));
+  const threadIds = new Set(threads.map((t) => t.id));
   return priorDrafts.filter((d) => d.githubCommentId === null || !threadIds.has(d.githubCommentId));
 }
 

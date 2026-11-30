@@ -43,4 +43,4 @@ Result: **replies can join a pending review**, so follow-ups can be posted in th
 
 - A post takes 3 + N `gh` calls for N inline comments, instead of one.
 - A failure partway through leaves nothing behind, apart from the cases where the message says otherwise.
-- Posting returns each new comment's ID (#20 records them). Comments read through the REST API (`GhReviewComment.id`) still have numeric IDs, so matching them against posted comments needs one explicit conversion.
+- Posting returns each new comment's ID (#20 records them). Review threads are read over GraphQL too since #23, with every comment ID as `fullDatabaseId` text, so posted comments and thread comments compare as strings, with no conversion.

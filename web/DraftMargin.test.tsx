@@ -29,7 +29,9 @@ const draft = (id: number, line: number, title: string): Draft => ({
   githubCommentId: null,
   duplicateOfDraftId: null,
   duplicateOfThreadId: null,
+  followUp: null,
   duplicateOf: null,
+  thread: null,
 });
 const drafts = [
   draft(1, 1, 'At the top'),
@@ -41,6 +43,7 @@ const drafts = [
 const api: DraftsApi = {
   drafts: [],
   suppressed: [],
+  followUps: [],
   restore: () => Promise.resolve(),
   loadError: null,
   reload: () => {},

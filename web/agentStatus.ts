@@ -24,5 +24,7 @@ export const STATUS_CLASS: Record<Colour, string> = {
 export function statusLabel(run: AgentRun): string {
   if (run.verdict === 'no-rules') return run.summary?.split('\n', 1)[0] ?? 'No rules found'; // first line; detail shows the rest
   if (run.status !== 'done') return LABEL[run.status];
+  // The follow-up agent (#23) answers threads; it doesn't judge the PR.
+  if (run.agentKey === 'follow-up') return run.summary ?? 'Done';
   return run.verdict === 'blocker' ? 'Blocker found' : 'No blockers';
 }

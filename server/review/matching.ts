@@ -84,7 +84,7 @@ function candidates(prior: PriorIssues): Map<string, { link: DuplicateLink; text
     const root = t.comments[0];
     if (!root) continue;
     list.set(`T${t.id}`, {
-      link: { threadId: String(t.id) },
+      link: { threadId: t.id },
       text: `${span(t.path, t.startLine ?? t.line, t.line)} (GitHub thread${t.outdated ? ', outdated' : ''}) by ${root.author}\n${block(root.body)}`,
     });
   }

@@ -73,7 +73,7 @@ export function AgentDetail({
           </section>
         );
       })}
-      {run.status === 'done' && run.findings.length === 0 && (
+      {run.status === 'done' && run.findings.length === 0 && run.agentKey !== 'follow-up' && (
         <p className="empty-state">
           <strong>No findings</strong>
           {run.name} found nothing to comment on.
