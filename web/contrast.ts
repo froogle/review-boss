@@ -1,6 +1,8 @@
 // WCAG 2 contrast over the theme token blocks in web/themes.css (#27). Used by web/themes.test.tsx
 // and scripts/checkContrast.ts. Pure: takes the CSS text.
 
+import { INSERTED_LINE_ALPHA, INSERTED_TEXT_ALPHA } from './diffWash';
+
 export type Tokens = Record<string, string>;
 
 // `[data-theme="id"] { --name: #rrggbb; ... }` blocks, by theme id.
@@ -33,10 +35,27 @@ function contrast(a: string, b: string): number {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
+// One channel of #rrggbb (i = 1, 3 or 5), 0-255.
+function channelValue(hex: string, i: number): number {
+  return Number.parseInt(hex.slice(i, i + 2), 16);
+}
+
+// `fg` at `alpha` (0-255) over the opaque `bg`, rounded per channel as the browser composites.
+function blend(fg: string, bg: string, alpha: number): string {
+  const a = alpha / 255;
+  const channel = (i: number): string =>
+    Math.round(channelValue(fg, i) * a + channelValue(bg, i) * (1 - a))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
 const SURFACES = ['bg', 'surface', 'surface-raised'];
 const STATUS = ['status-working', 'status-pass', 'status-blocker', 'status-error'];
 const SEVERITY = ['sev-blocker', 'sev-major', 'sev-minor', 'sev-nit'];
 const DIFF = ['on-diff', 'off-diff', 'added', 'removed'];
+// The Monaco syntax colours (web/diffTheme.ts).
+const SYNTAX = ['text', 'accent-strong', 'added', 'sev-minor', 'sev-major', 'text-faint'];
 
 // AA: 4.5 for text (everything coloured here is small text: badges, hljs code, links), 3 for
 // non-text marks (diagram edges, draft gutter marks). Code highlighting uses these same tokens on
@@ -61,7 +80,11 @@ const CHECKS: { fg: string[]; on: string[]; min: number }[] = [
   { fg: ['on-accent'], on: ['accent', 'accent-strong'], min: 4.5 },
   { fg: ['code-text', 'code-symbol', 'text'], on: ['code-bg'], min: 4.5 },
   { fg: ['connector'], on: ['bg', 'surface'], min: 3 },
-  { fg: ['draft-on', 'draft-off'], on: ['surface'], min: 3 },
+  // The diff editor's inserted code (#73): `inserted-line` is the line wash over --surface,
+  // `inserted-text` the changed characters' wash stacked on it (web/diffWash.ts). Code keeps its
+  // syntax colours there; draft outlines and the current draft's accent are drawn over the wash.
+  { fg: SYNTAX, on: ['inserted-line', 'inserted-text'], min: 4.5 },
+  { fg: ['draft-on', 'draft-off', 'accent'], on: ['surface', 'inserted-line'], min: 3 },
 ];
 
 export interface Result {
@@ -80,10 +103,16 @@ export function checkThemes(themes: Map<string, Tokens>): Result[] {
       if (value === undefined) throw new Error(`theme ${theme} has no --${name}`);
       return value;
     };
+    const line = blend(token('added'), token('surface'), INSERTED_LINE_ALPHA);
+    const washes: Tokens = {
+      'inserted-line': line,
+      'inserted-text': blend(token('added'), line, INSERTED_TEXT_ALPHA),
+    };
+    const background = (name: string): string => washes[name] ?? token(name);
     for (const { fg, on, min } of CHECKS) {
       for (const f of fg)
         for (const o of on)
-          results.push({ theme, fg: f, on: o, ratio: contrast(token(f), token(o)), min });
+          results.push({ theme, fg: f, on: o, ratio: contrast(token(f), background(o)), min });
     }
   }
   return results;
