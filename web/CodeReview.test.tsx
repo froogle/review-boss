@@ -559,7 +559,9 @@ describe('Back to Explain (#68)', () => {
   async function followFromApp(ref: 'Follow to README.md:5' | 'Follow within the file') {
     await show();
     await userEvent.click(within(queueCard('Open redirect')).getByRole('heading'));
-    await userEvent.click(within(await editorEl()).getByRole('button', { name: ref }));
+    const ed = await editorEl();
+    expect(document.querySelector('.explain-back')).toBeNull(); // no origin yet: no bar at all
+    await userEvent.click(within(ed).getByRole('button', { name: ref }));
   }
 
   it('following a reference shows the Back bar; Back returns to the code and reopens the explanation', async () => {
