@@ -207,6 +207,29 @@ describe('review focus', () => {
     }
   });
 
+  it('moving to another file before the reopen is done drops it; the same file keeps it (#66)', () => {
+    const moves = {
+      'open (file list)': (f: ReviewFocus) => f.open({ ...nodeView, active: 'auth.js' }),
+      'jumpTo (a draft)': (f: ReviewFocus) => f.jumpTo('auth.js', 2, { draftId: 1 }),
+      'next (j)': (f: ReviewFocus) => f.next(),
+    };
+    for (const [name, move] of Object.entries(moves)) {
+      const { focus } = setup();
+      act(() => focus().open(nodeView));
+      act(() => focus().follow('README.md', 5, from));
+      act(() => focus().back());
+      act(() => move(focus()));
+      expect(focus().reopen, name).toBeNull();
+    }
+    const { focus } = setup();
+    act(() => focus().open(nodeView));
+    act(() => focus().follow('README.md', 5, from));
+    act(() => focus().back());
+    act(() => focus().open(nodeView)); // still on a.js
+    act(() => focus().jumpTo('a.js', 3));
+    expect(focus().reopen).toEqual(from);
+  });
+
   it('other navigation keeps the origin: file list, tabs, diagram, drafts, j / k (#68)', () => {
     const keeps = {
       'open (file list, tab, diagram)': (f: ReviewFocus) =>

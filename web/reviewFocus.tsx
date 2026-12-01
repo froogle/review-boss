@@ -120,6 +120,8 @@ export function useReviewFocusState(
   }, [focusReq]);
 
   return useMemo(() => {
+    // A reopen not yet done is for its own file: moving to another one first drops it (#66).
+    const leave = (path: string) => setReopen((r) => (r?.path === path ? r : null));
     // In the open node's tabs when the file is one of them, else on its own (as a diff when the
     // PR changed it, read-only when not).
     const show = (path: string, line: number) => {
@@ -129,6 +131,7 @@ export function useReviewFocusState(
       else if (f) setCode(fileTarget(f));
       else setCode({ title: path, tabs: [{ path }], active: path, nodeId: null });
       setReveal((r) => ({ file: path, line, n: (r?.n ?? 0) + 1 }));
+      leave(path);
     };
     const refDraft = (ref?: DraftRef) =>
       ref &&
@@ -165,7 +168,10 @@ export function useReviewFocusState(
     // Closing the code (✕, Esc, a head reload) forgets the way back.
     const open = (to: CodeTarget | null) => {
       setCode(to);
-      if (to) return;
+      if (to) {
+        leave(to.active);
+        return;
+      }
       setOrigin(null);
       setReopen(null);
     };

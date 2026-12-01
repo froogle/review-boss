@@ -169,12 +169,13 @@ describe('ExplainPanel', () => {
 
   describe('explain symbols (#69)', () => {
     const answer =
-      'Uses `retry()`, `go`, `Retry`, `fetch`, `logo`, `Queue.push`, `push`, `dup` and `src/x.ts:30`.';
+      'Uses `retry()`, `go`, `Retry`, `fetch`, `logo`, `Queue.push`, `push`, `get`, `retry()()`, `dup` and `src/x.ts:30`.';
     const symbols = [
       { name: 'retry', path: 'src/r.ts', line: 5 },
       { name: 'go()', path: 'src/g.ts', line: 2 },
       { name: 'logo', path: 'logo.png', line: 1 },
       { name: 'push', path: 'src/q.ts', line: 7 },
+      { name: 'Cache.get', path: 'src/c.ts', line: 3 },
       { name: 'dup', path: 'src/first.ts', line: 1 },
       { name: 'dup', path: 'src/second.ts', line: 2 },
       { name: 'src/x.ts:30', path: 'src/elsewhere.ts', line: 9 },
@@ -186,7 +187,8 @@ describe('ExplainPanel', () => {
       explain({ canJump: (f) => f !== 'logo.png', jumpTo: vi.fn() });
       expect(await screen.findByText('fetch')).toHaveProperty('tagName', 'CODE');
       expect(refButtons()).toEqual(['retry()', 'go', 'push', 'dup', 'src/x.ts:30']);
-      for (const plain of ['Retry', 'fetch', 'logo', 'Queue.push'])
+      // A bare name doesn't match a qualified one, and only one trailing () is ignored (D5).
+      for (const plain of ['Retry', 'fetch', 'logo', 'Queue.push', 'get', 'retry()()'])
         expect(screen.getByText(plain).closest('button')).toBeNull();
     });
 
