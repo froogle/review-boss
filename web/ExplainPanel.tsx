@@ -1,13 +1,14 @@
-import { type JSX, useEffect, useState } from 'react';
+import { type JSX, useEffect, useMemo, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { AgentProgress } from './AgentProgress';
-import { type AgentStep, type LineRange, streamAnswer } from './api';
-import { languageOf, Markdown } from './Markdown';
+import { type AgentStep, type LineRange, streamReply } from './api';
+import { languageOf, Markdown, type MarkdownJump } from './Markdown';
 
 // "Explain this code" (#25): asks the server to explain the selected head lines and shows the
 // progress, then the Markdown answer. Unmounting (the user dismissed it) aborts the request,
-// which cancels the agent on the server.
+// which cancels the agent on the server. With `jump`, the answer's `path:line` references follow
+// to the code (#67) and close the popover; there is no "click again to close the code" here.
 
 const where = (path: string, r: LineRange) => {
   const lines = r.line === r.endLine ? String(r.line) : `${r.line}-${r.endLine}`;
@@ -19,11 +20,13 @@ export function ExplainPanel({
   path,
   range,
   onClose,
+  jump,
 }: {
   sessionId: number;
   path: string;
   range: LineRange;
   onClose: () => void;
+  jump?: Pick<MarkdownJump, 'canJump' | 'jumpTo'> | undefined;
 }): JSX.Element {
   type State =
     | { kind: 'loading'; step: 'starting' | AgentStep; startedAt: number }
@@ -40,17 +43,34 @@ export function ExplainPanel({
   useEffect(() => {
     const abort = new AbortController();
     setState({ kind: 'loading', step: 'starting', startedAt: Date.now() });
-    streamAnswer(`/api/sessions/${sessionId}/explain`, { path, line, endLine }, 'explanation', {
-      signal: abort.signal,
-      onStep: (step) => setState((prev) => (prev.kind === 'loading' ? { ...prev, step } : prev)),
-    }).then(
-      (explanation) => setState({ kind: 'done', explanation }),
+    streamReply<{ explanation: string }>(
+      `/api/sessions/${sessionId}/explain`,
+      { path, line, endLine },
+      'explanation',
+      {
+        signal: abort.signal,
+        onStep: (step) => setState((prev) => (prev.kind === 'loading' ? { ...prev, step } : prev)),
+      },
+    ).then(
+      ({ explanation }) => setState({ kind: 'done', explanation }),
       (e: unknown) => {
         if (!abort.signal.aborted) setState({ kind: 'error', message: errorMessage(e) });
       },
     );
     return () => abort.abort();
   }, [sessionId, path, line, endLine, attempt]);
+
+  const follow = useMemo(
+    () =>
+      jump && {
+        canJump: jump.canJump,
+        jumpTo: (file: string, to: number) => {
+          jump.jumpTo(file, to);
+          onClose();
+        },
+      },
+    [jump, onClose],
+  );
 
   const label = where(path, range);
   return (
@@ -100,7 +120,9 @@ export function ExplainPanel({
           </div>
         )}
         {state.kind === 'done' && (
-          <Markdown language={languageOf(path)}>{state.explanation}</Markdown>
+          <Markdown language={languageOf(path)} jump={follow}>
+            {state.explanation}
+          </Markdown>
         )}
       </div>
     </div>

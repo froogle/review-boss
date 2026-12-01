@@ -49,6 +49,7 @@ const reviewFocus = (over: Partial<ReviewFocus>): ReviewFocus => ({
   canJump: () => false,
   select: () => {},
   jumpTo: () => {},
+  follow: () => {},
   openInCodeView: () => {},
   isShowing: () => false,
   close: () => {},

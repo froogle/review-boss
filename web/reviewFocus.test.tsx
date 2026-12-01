@@ -101,6 +101,33 @@ describe('review focus', () => {
     expect(focus().code).toEqual({ ...node, active: 'auth.js' });
   });
 
+  it('follow (Explain’s references) jumps: the same code and line as jumpTo, for each rule', () => {
+    const viaJump = setup();
+    const viaFollow = setup();
+    const node = {
+      title: 'Auth',
+      tabs: [{ path: 'a.js' }, { path: 'auth.js' }],
+      active: 'a.js',
+      nodeId: 'auth',
+    };
+    const steps = [
+      { rule: 'diff', path: 'auth.js', line: 2 },
+      { rule: 'read-only', path: 'README.md', line: 5 },
+      { rule: 'node tab', path: 'auth.js', line: 3 },
+    ];
+    for (const { rule, path, line } of steps) {
+      if (rule === 'node tab') {
+        act(() => viaJump.focus().open(node));
+        act(() => viaFollow.focus().open(node));
+      }
+      act(() => viaJump.focus().jumpTo(path, line));
+      act(() => viaFollow.focus().follow(path, line));
+      expect(viaFollow.focus().code, rule).toEqual(viaJump.focus().code);
+      expect(viaFollow.focus().reveal, rule).toEqual(viaJump.focus().reveal);
+    }
+    expect(viaFollow.focus().code).toEqual({ ...node, active: 'auth.js' });
+  });
+
   it('canJump: not before the files load, nor to a binary file', () => {
     expect(setup(drafts, null).focus().canJump('auth.js')).toBe(false);
     const { focus } = setup();

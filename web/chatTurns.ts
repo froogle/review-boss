@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
-import { type AgentStep, type ChatTurn, del, getJson, streamAnswer } from './api';
+import { type AgentStep, type ChatTurn, del, getJson, streamReply } from './api';
 
 // The session's node chats (#42–#45): each node's thread and the question being asked about it.
 // The session owns them, not the Chat tab, so a question keeps running while the user reads a
@@ -94,7 +94,7 @@ export function useChatTurns(
         ...t,
         asking: { kind: 'loading', question, step: 'starting', startedAt: Date.now() },
       }));
-      streamAnswer(
+      streamReply<{ answer: string }>(
         `/api/sessions/${sessionId}/diagram/chat`,
         { nodeId, message: question },
         'answer',
@@ -106,7 +106,7 @@ export function useChatTurns(
             ),
         },
       ).then(
-        (answer) => {
+        ({ answer }) => {
           running.current.delete(nodeId);
           update(nodeId, (t) => ({
             ...t,

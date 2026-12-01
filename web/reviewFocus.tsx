@@ -39,6 +39,8 @@ export interface ReviewFocus {
   select: (ref: DraftRef) => void; // makes the draft current, leaving the code where it is
   jumpTo: (file: string, line: number, ref?: DraftRef) => void; // shows the line (the draft current)
   openInCodeView: (file: string, line: number, ref?: DraftRef) => void; // jumpTo, full-screen
+  // Follows a reference from Explain's answer to the code (#67); for now it jumps.
+  follow: (file: string, line: number) => void;
   // The code is open where this link last took it (and, for a draft's link, on that draft):
   // a code link clicked again closes the code (#41).
   isShowing: (file: string, line: number, ref?: DraftRef) => boolean;
@@ -135,6 +137,7 @@ export function useReviewFocusState(
       canJump: (path) => files?.every((f) => !(f.path === path && f.binary)) ?? false,
       select,
       jumpTo,
+      follow: (file, line) => jumpTo(file, line),
       openInCodeView(file, line, ref) {
         jumpTo(file, line, ref);
         setFull(true);

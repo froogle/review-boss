@@ -1,14 +1,17 @@
 import * as monaco from 'monaco-editor';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { LineRange } from './api';
 import { ExplainPanel } from './ExplainPanel';
+import { useReviewFocus } from './reviewFocus';
 
 // "Explain this code" in any code view (#25): a small "?" Monaco content widget at the end of a
 // non-empty selection; clicking it opens the ExplainPanel in a popover widget anchored there.
 // Beside it, "Comment" opens the comment form for the selected lines and focuses it.
 // Clicks and selections still reach the editor as before, so select-to-comment is unaffected.
+// The answer's `path:line` references follow through review focus (#67); outside a session
+// (no review focus) they stay plain.
 
 const { BELOW, ABOVE } = monaco.editor.ContentWidgetPositionPreference;
 
@@ -46,6 +49,17 @@ export function useExplainWidget(
     setSelection(null);
     setOpen(null);
   }, [path]);
+
+  // Memoised, so a re-render doesn't remount the answer's reference buttons (losing keyboard focus).
+  const focus = useReviewFocus();
+  const jump = useMemo(
+    () => (focus ? { canJump: focus.canJump, jumpTo: focus.follow } : undefined),
+    [focus],
+  );
+  const close = useCallback(() => {
+    setOpen(null);
+    editor?.focus();
+  }, [editor]);
 
   useEffect(() => {
     if (!editor || sessionId === undefined) return;
@@ -134,10 +148,8 @@ export function useExplainWidget(
             sessionId={sessionId}
             path={path}
             range={open.range}
-            onClose={() => {
-              setOpen(null);
-              editor.focus();
-            }}
+            onClose={close}
+            jump={jump}
           />,
           popoverNode,
         )}

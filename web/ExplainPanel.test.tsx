@@ -103,6 +103,65 @@ describe('ExplainPanel', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch('Lines are outside the file');
   });
 
+  describe('path:line references (#67)', () => {
+    const answer =
+      'Calls `src/x.ts:30`, as in src/y.ts:4-6; see `fetch`, `logo.png:1` and `src/x.ts`.';
+    const explain = (jump?: Parameters<typeof ExplainPanel>[0]['jump']) => {
+      const s = streamed();
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => s.response),
+      );
+      const onClose = vi.fn();
+      render(
+        <ExplainPanel
+          sessionId={3}
+          path="a.ts"
+          range={{ line: 1, endLine: 1 }}
+          onClose={onClose}
+          {...(jump && { jump })}
+        />,
+      );
+      s.push({ explanation: answer, cached: false });
+      s.end();
+      return onClose;
+    };
+    const refButtons = () =>
+      within(screen.getByRole('dialog'))
+        .queryAllByRole('button')
+        .filter((b) => b.classList.contains('ref-link'))
+        .map((b) => b.textContent);
+
+    it('render as buttons; other inline code and binary files stay plain', async () => {
+      explain({ canJump: (f) => f !== 'logo.png', jumpTo: vi.fn() });
+      expect(await screen.findByText('fetch')).toHaveProperty('tagName', 'CODE');
+      expect(refButtons()).toEqual(['src/x.ts:30', 'src/y.ts:4-6']);
+      expect(screen.getByText('logo.png:1').closest('button')).toBeNull();
+      expect(screen.getByText('src/x.ts').closest('button')).toBeNull();
+    });
+
+    it('a click follows the reference to its path and line, then closes the popover', async () => {
+      const calls: string[] = [];
+      const jumpTo = vi.fn((file: string, line: number) => {
+        calls.push(`follow ${file}:${line}`);
+      });
+      const onClose = explain({ canJump: () => true, jumpTo });
+      onClose.mockImplementation(() => {
+        calls.push('close');
+      });
+      await userEvent.click(await screen.findByRole('button', { name: 'src/x.ts:30' }));
+      expect(calls).toEqual(['follow src/x.ts:30', 'close']);
+      await userEvent.click(screen.getByRole('button', { name: 'src/y.ts:4-6' }));
+      expect(jumpTo).toHaveBeenLastCalledWith('src/y.ts', 4);
+    });
+
+    it('stay plain without review focus to follow them', async () => {
+      explain();
+      expect(await screen.findByText('fetch')).toBeTruthy();
+      expect(refButtons()).toEqual([]);
+    });
+  });
+
   it('closes on Esc or the close button, and aborts a running request', async () => {
     const s = streamed();
     let signal: AbortSignal | undefined;

@@ -81,14 +81,14 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
 export type AgentStep = 'waiting' | 'queued' | 'working';
 
 // POSTs `body` to a route an agent answers (Explain, node chat) and reads its NDJSON reply:
-// `{step}` lines go to `onStep`, up to the line holding `field`, whose text is returned, or
-// `{error}`, which is thrown.
-export async function streamAnswer(
+// `{step}` lines go to `onStep`, up to the reply holding the text `field`, which is returned whole
+// (as the server's own type `T`), or `{error}`, which is thrown.
+export async function streamReply<T>(
   url: string,
   body: unknown,
-  field: string,
+  field: keyof T & string,
   { signal, onStep }: { signal: AbortSignal; onStep: (step: AgentStep) => void },
-): Promise<string> {
+): Promise<T> {
   const res = await request(url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -104,13 +104,11 @@ export async function streamAnswer(
     if (value) buffer += decoder.decode(value, { stream: true });
     let nl;
     while ((nl = buffer.indexOf('\n')) >= 0) {
-      const msg = parseApiJson<{ step?: AgentStep; error?: string; [key: string]: unknown }>(
-        buffer.slice(0, nl),
-      );
+      const line = buffer.slice(0, nl);
+      const msg = parseApiJson<{ step?: AgentStep; error?: string; [key: string]: unknown }>(line);
       buffer = buffer.slice(nl + 1);
       if (msg.error !== undefined) throw new Error(msg.error);
-      const answer = msg[field];
-      if (typeof answer === 'string') return answer;
+      if (typeof msg[field] === 'string') return parseApiJson<T>(line);
       if (msg.step !== undefined) onStep(msg.step);
     }
     if (done) throw new Error('The server ended the response without an answer');
