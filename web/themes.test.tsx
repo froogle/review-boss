@@ -66,10 +66,12 @@ describe('contrast on the diff washes (#73)', () => {
     expect(checked('inserted-text', 4.5)).toEqual(syntax);
   });
 
-  it('checks the draft outlines and the accent at 3 on the surface and the inserted-line wash', () => {
+  it('checks the draft outlines and the accent at 3 on the surface and both washes', () => {
     const outlines = ['accent', 'draft-off', 'draft-on'];
     expect(checked('surface', 3)).toEqual(expect.arrayContaining(outlines)); // and --connector
     expect(checked('inserted-line', 3)).toEqual(outlines);
+    // A newly added block is painted with the stacked wash on every line (#53).
+    expect(checked('inserted-text', 3)).toEqual(outlines);
   });
 });
 

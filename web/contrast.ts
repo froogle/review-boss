@@ -81,9 +81,14 @@ const CHECKS: { fg: string[]; on: string[]; min: number }[] = [
   { fg: ['connector'], on: ['bg', 'surface'], min: 3 },
   // The diff editor's inserted code (#73): `inserted-line` is the line wash over --surface,
   // `inserted-text` the changed characters' wash stacked on it (web/diffWash.ts). Code keeps its
-  // syntax colours there; draft outlines and the current draft's accent are drawn over the wash.
+  // syntax colours there; draft outlines and the current draft's accent are drawn over both washes
+  // (a newly added block is painted with the stacked wash on every line, #53).
   { fg: SYNTAX, on: ['inserted-line', 'inserted-text'], min: 4.5 },
-  { fg: ['draft-on', 'draft-off', 'accent'], on: ['surface', 'inserted-line'], min: 3 },
+  {
+    fg: ['draft-on', 'draft-off', 'accent'],
+    on: ['surface', 'inserted-line', 'inserted-text'],
+    min: 3,
+  },
 ];
 
 export interface Result {
