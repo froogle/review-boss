@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ChangedFile, Draft } from './api';
-import { useReviewFocusState } from './reviewFocus';
+import { type ReviewFocus, useReviewFocusState } from './reviewFocus';
 
 const draft = (over: Partial<Draft>): Draft => ({
   id: 1,
@@ -58,6 +58,20 @@ function setup(ds = drafts, fs: ChangedFile[] | null = files) {
   );
   return { ...hook, focus: () => hook.result.current, setState };
 }
+
+// Where an explanation was opened (#68): the explained lines, the selection and the scroll.
+const from = {
+  path: 'a.js',
+  range: { line: 10, endLine: 12 },
+  selection: { startLineNumber: 10, startColumn: 1, endLineNumber: 12, endColumn: 8 },
+  scroll: { line: 4, offset: 7 },
+};
+const nodeView = {
+  title: 'Auth',
+  tabs: [{ path: 'a.js' }, { path: 'auth.js' }],
+  active: 'a.js',
+  nodeId: 'auth',
+};
 
 describe('review focus', () => {
   it('select makes a draft current, by draft or by finding, and leaves the code closed', () => {
@@ -121,11 +135,94 @@ describe('review focus', () => {
         act(() => viaFollow.focus().open(node));
       }
       act(() => viaJump.focus().jumpTo(path, line));
-      act(() => viaFollow.focus().follow(path, line));
+      act(() => viaFollow.focus().follow(path, line, from));
       expect(viaFollow.focus().code, rule).toEqual(viaJump.focus().code);
       expect(viaFollow.focus().reveal, rule).toEqual(viaJump.focus().reveal);
     }
     expect(viaFollow.focus().code).toEqual({ ...node, active: 'auth.js' });
+  });
+
+  it('follow records the origin: the code as it was, and where Explain was opened from (#68)', () => {
+    const { focus } = setup();
+    act(() => focus().open(nodeView));
+    const before = focus().code;
+    act(() => focus().follow('README.md', 5, from));
+    expect(focus().origin).toEqual({ ...from, code: before });
+    expect(focus().code).toMatchObject({ active: 'README.md' });
+  });
+
+  it('explainJump: Explain’s references follow, recording where it was at the click (#68)', () => {
+    const { focus } = setup();
+    act(() => focus().open(nodeView));
+    let at = from;
+    const jump = focus().explainJump(() => at);
+    at = { ...from, scroll: { line: 30, offset: 0 } }; // scrolled after opening, before the click
+    expect(jump.canJump('logo.png')).toBe(false);
+    expect(jump.canJump('auth.js')).toBe(true);
+    act(() => jump.jumpTo('auth.js', 3));
+    expect(focus().origin).toEqual({ ...at, code: nodeView });
+    expect(focus().code).toEqual({ ...nodeView, active: 'auth.js' });
+    expect(focus().reveal).toMatchObject({ file: 'auth.js', line: 3 });
+  });
+
+  it('back restores the code and asks for the explanation to reopen there, once (#68)', () => {
+    const { focus } = setup();
+    act(() => focus().open(nodeView));
+    act(() => focus().follow('README.md', 5, from));
+    act(() => focus().back());
+    expect(focus().code).toEqual(nodeView);
+    expect(focus().reopen).toEqual(from);
+    expect(focus().origin).toBeNull();
+
+    act(() => focus().reopened()); // the editor restored it and reopened the explanation
+    expect(focus().reopen).toBeNull();
+    act(() => focus().back()); // nothing to go back to
+    expect(focus()).toMatchObject({ code: nodeView, reopen: null, origin: null });
+  });
+
+  it('the origin clears on ✕, a new Explain and closing the code (a head reload too) (#68)', () => {
+    const clears = {
+      dismissBack: (f: ReviewFocus) => f.dismissBack(),
+      explainStarted: (f: ReviewFocus) => f.explainStarted(),
+      close: (f: ReviewFocus) => f.close(),
+      'open(null)': (f: ReviewFocus) => f.open(null),
+    };
+    for (const [name, clear] of Object.entries(clears)) {
+      const { focus } = setup();
+      act(() => focus().open(nodeView));
+      act(() => focus().follow('README.md', 5, from));
+      act(() => clear(focus()));
+      expect(focus().origin, name).toBeNull();
+    }
+  });
+
+  it('closing the code drops a reopen not yet done (#68)', () => {
+    for (const close of [(f: ReviewFocus) => f.close(), (f: ReviewFocus) => f.open(null)]) {
+      const { focus } = setup();
+      act(() => focus().open(nodeView));
+      act(() => focus().follow('README.md', 5, from));
+      act(() => focus().back());
+      act(() => close(focus()));
+      expect(focus().reopen).toBeNull();
+    }
+  });
+
+  it('other navigation keeps the origin: file list, tabs, diagram, drafts, j / k (#68)', () => {
+    const keeps = {
+      'open (file list, tab, diagram)': (f: ReviewFocus) =>
+        f.open({ ...nodeView, active: 'auth.js' }),
+      'jumpTo (a draft)': (f: ReviewFocus) => f.jumpTo('auth.js', 2, { draftId: 1 }),
+      select: (f: ReviewFocus) => f.select({ draftId: 2 }),
+      next: (f: ReviewFocus) => f.next(),
+      prev: (f: ReviewFocus) => f.prev(),
+    };
+    for (const [name, keep] of Object.entries(keeps)) {
+      const { focus } = setup();
+      act(() => focus().open(nodeView));
+      act(() => focus().follow('README.md', 5, from));
+      act(() => keep(focus()));
+      expect(focus().origin, name).toEqual({ ...from, code: nodeView });
+    }
   });
 
   it('canJump: not before the files load, nor to a binary file', () => {

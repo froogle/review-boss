@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
-import type { ChangedFile, Draft } from './api';
+import type { ChangedFile, Draft, LineRange } from './api';
 import { type DraftRef, type DraftsApi, queueOrder } from './draftQueue';
+import type { MarkdownJump } from './Markdown';
 
 // One file in the split: a changed file shows as a diff, any other file read-only (spec §8).
 export interface CodeTab {
@@ -27,6 +28,29 @@ export interface Reveal {
 // What the code side shows (null: closed), and the diagram node it was opened from.
 export type CodeTarget = CodeView & { nodeId: string | null };
 
+// Plain shapes of Monaco's selection and scroll, so review focus stays testable without it.
+export interface TextSelection {
+  startLineNumber: number;
+  startColumn: number;
+  endLineNumber: number;
+  endColumn: number;
+}
+// The top visible line and the pixels scrolled past its top: unlike a raw scrollTop, the inline
+// diff's removed-line zones (added after the diff is computed) don't skew it.
+export interface ScrollSpot {
+  line: number;
+  offset: number;
+}
+// Where an explanation was open when a reference in it was followed (#68).
+export interface ExplainFrom {
+  path: string;
+  range: LineRange;
+  selection: TextSelection;
+  scroll: ScrollSpot;
+}
+// The Back bar's origin: that, and the code view to return to.
+export type ExplainOrigin = ExplainFrom & { code: CodeTarget };
+
 // The review focus (spec §9): the current draft, and where the code is showing. Chosen from the
 // diagram, the queue or the code, and shown in all three.
 export interface ReviewFocus {
@@ -39,8 +63,19 @@ export interface ReviewFocus {
   select: (ref: DraftRef) => void; // makes the draft current, leaving the code where it is
   jumpTo: (file: string, line: number, ref?: DraftRef) => void; // shows the line (the draft current)
   openInCodeView: (file: string, line: number, ref?: DraftRef) => void; // jumpTo, full-screen
-  // Follows a reference from Explain's answer to the code (#67); for now it jumps.
-  follow: (file: string, line: number) => void;
+  // Where Back to Explain returns to (#68): set by following a reference from an explanation.
+  origin: ExplainOrigin | null;
+  // Follows a reference from Explain's answer to the code (#67): records the origin, then jumps.
+  follow: (file: string, line: number, from: ExplainFrom) => void;
+  // Explain's answer's references (#68): they follow, from where the explanation is at the click.
+  explainJump: (from: () => ExplainFrom) => Pick<MarkdownJump, 'canJump' | 'jumpTo'>;
+  // Asks the editor of `reopen.path` to restore the selection and scroll and reopen the
+  // explanation there; it calls `reopened` once it has.
+  reopen: ExplainFrom | null;
+  back: () => void; // the Back bar's Back: the origin's code view, then the reopen
+  reopened: () => void;
+  dismissBack: () => void; // the Back bar's ✕
+  explainStarted: () => void; // a new Explain replaces where Back would go
   // The code is open where this link last took it (and, for a draft's link, on that draft):
   // a code link clicked again closes the code (#41).
   isShowing: (file: string, line: number, ref?: DraftRef) => boolean;
@@ -71,6 +106,8 @@ export function useReviewFocusState(
   const [reveal, setReveal] = useState<Reveal | null>(null);
   const [current, setCurrent] = useState<number | null>(null);
   const [full, setFull] = useState(false);
+  const [origin, setOrigin] = useState<ExplainOrigin | null>(null);
+  const [reopen, setReopen] = useState<ExplainFrom | null>(null);
   // A moved-to draft's card gets focus: in the drafts panel, else the code view's margin.
   const [focusReq, setFocusReq] = useState<{ id: number; n: number } | null>(null);
   useEffect(() => {
@@ -125,19 +162,44 @@ export function useReviewFocusState(
       select(ref);
       show(file, line);
     };
+    // Closing the code (✕, Esc, a head reload) forgets the way back.
+    const open = (to: CodeTarget | null) => {
+      setCode(to);
+      if (to) return;
+      setOrigin(null);
+      setReopen(null);
+    };
     const close = () => {
-      setCode(null);
+      open(null);
       setFull(false);
     };
+    const follow = (file: string, line: number, from: ExplainFrom) => {
+      setOrigin(code && { ...from, code });
+      jumpTo(file, line);
+    };
+    const canJump = (path: string) => files?.every((f) => !(f.path === path && f.binary)) ?? false;
     return {
       current,
       code,
       reveal,
       full,
-      canJump: (path) => files?.every((f) => !(f.path === path && f.binary)) ?? false,
+      canJump,
       select,
       jumpTo,
-      follow: (file, line) => jumpTo(file, line),
+      origin,
+      reopen,
+      back() {
+        if (!origin) return;
+        const { code: to, ...from } = origin;
+        setCode(to);
+        setReopen(from); // a new object every time, so the editor reopens even at the same place
+        setOrigin(null);
+      },
+      reopened: () => setReopen(null),
+      dismissBack: () => setOrigin(null),
+      explainStarted: () => setOrigin(null),
+      follow,
+      explainJump: (from) => ({ canJump, jumpTo: (file, line) => follow(file, line, from()) }),
       openInCodeView(file, line, ref) {
         jumpTo(file, line, ref);
         setFull(true);
@@ -159,7 +221,7 @@ export function useReviewFocusState(
         const rest = before.filter((d) => d.id !== id);
         moveTo(rest[at] ?? rest[0] ?? null);
       },
-      open: setCode,
+      open,
       toggleFull() {
         if (full) {
           setFull(false);
@@ -174,7 +236,7 @@ export function useReviewFocusState(
         setFull(true);
       },
     };
-  }, [drafts, setState, files, code, reveal, current, full]);
+  }, [drafts, setState, files, code, reveal, current, full, origin, reopen]);
 }
 
 const Focus = createContext<ReviewFocus | null>(null);

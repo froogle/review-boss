@@ -10,7 +10,7 @@ import { languageOf, Markdown, type MarkdownJump } from './Markdown';
 // which cancels the agent on the server. With `jump`, the answer's `path:line` references follow
 // to the code (#67) and close the popover; there is no "click again to close the code" here.
 
-const where = (path: string, r: LineRange) => {
+export const where = (path: string, r: LineRange): string => {
   const lines = r.line === r.endLine ? String(r.line) : `${r.line}-${r.endLine}`;
   return `${path}:${lines}`;
 };

@@ -76,7 +76,7 @@ export function DiffEditor({
   useDraftLines(head, drafts, onSelectLines, currentDraftId, onSelectDraft);
   useReveal(head, revealLine, revealKey);
   useGeometry(head, onGeometry);
-  const explain = useExplainWidget(head, sessionId, path, onSelectLines);
+  const explain = useExplainWidget(head, sessionId, path, onSelectLines, editor);
   return (
     <>
       <MonacoDiffEditor

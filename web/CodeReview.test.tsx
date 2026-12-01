@@ -12,9 +12,11 @@ const LINE = 20;
 let geometry: FakeGeometry;
 
 // Monaco doesn't run in jsdom: the fake shows what it was given, lets the test click a line, and
-// hands up its geometry on mount as the real editor does.
+// hands up its geometry on mount as the real editor does. Its "Follow" buttons stand in for a
+// reference clicked in an explanation of lines 10-12 (#68), and it shows a reopen asked of it.
 vi.mock('./DiffEditor', async () => {
   const { useLayoutEffect } = await import('react');
+  const { useReviewFocus } = await import('./reviewFocus');
   const Fake = (p: {
     path: string;
     revealLine?: number;
@@ -28,13 +30,27 @@ vi.mock('./DiffEditor', async () => {
       return () => p.onGeometry?.(null);
       // eslint-disable-next-line react-hooks/exhaustive-deps -- like the real editor, hands up its geometry once on mount
     }, []);
+    const focus = useReviewFocus();
+    const reopen = focus?.reopen?.path === p.path ? focus.reopen.range : null;
+    const follow = (file: string, line: number) =>
+      focus
+        ?.explainJump(() => ({
+          path: p.path,
+          range: { line: 10, endLine: 12 },
+          selection: { startLineNumber: 10, startColumn: 1, endLineNumber: 12, endColumn: 4 },
+          scroll: { line: 5, offset: 0 },
+        }))
+        .jumpTo(file, line);
     return (
       <div
         data-testid="editor"
         data-path={p.path}
         data-reveal={p.revealLine ?? ''}
         data-current={p.currentDraftId ?? ''}
+        data-reopen={reopen ? `${reopen.line}-${reopen.endLine}` : ''}
       >
+        <button onClick={() => follow('README.md', 5)}>Follow to README.md:5</button>
+        <button onClick={() => follow(p.path, 40)}>Follow within the file</button>
         {p.drafts.map((d) => (
           <button key={d.id} onClick={() => p.onSelectDraft?.(d.id)}>
             line {d.line}
@@ -533,5 +549,63 @@ describe('full-screen code view', () => {
     expect(screen.getByRole('main').className).toContain('full');
     expect((await editorEl()).dataset['reveal']).toBe('40');
     expect(marginCard('Missing rate limit').getAttribute('aria-current')).toBe('true');
+  });
+});
+
+describe('Back to Explain (#68)', () => {
+  const BACK = '← Back to Explain app.ts:10-12';
+  const backBar = () => screen.queryByRole('button', { name: BACK });
+  const codeOf = (title: string) => screen.queryByRole('region', { name: `Code of ${title}` });
+  async function followFromApp(ref: 'Follow to README.md:5' | 'Follow within the file') {
+    await show();
+    await userEvent.click(within(queueCard('Open redirect')).getByRole('heading'));
+    await userEvent.click(within(await editorEl()).getByRole('button', { name: ref }));
+  }
+
+  it('following a reference shows the Back bar; Back returns to the code and reopens the explanation', async () => {
+    await followFromApp('Follow to README.md:5');
+    expect(codeOf('README.md')).toBeTruthy();
+    const back = screen.getByRole('button', { name: BACK });
+    expect(back.getAttribute('title')).toBe('Back to src/app.ts:10-12 and its explanation');
+
+    await userEvent.click(back);
+
+    expect(codeOf('src/app.ts')).toBeTruthy();
+    const ed = await editorEl();
+    expect(ed.dataset['path']).toBe('src/app.ts');
+    expect(ed.dataset['reopen']).toBe('10-12');
+    expect(backBar()).toBeNull();
+  });
+
+  it('works the same within one file', async () => {
+    await followFromApp('Follow within the file');
+    expect((await editorEl()).dataset['reveal']).toBe('40');
+
+    await userEvent.click(screen.getByRole('button', { name: BACK }));
+
+    expect((await editorEl()).dataset['reopen']).toBe('10-12');
+    expect(backBar()).toBeNull();
+  });
+
+  it('✕ dismisses it and leaves the code where it is', async () => {
+    await followFromApp('Follow to README.md:5');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss Back to Explain' }));
+
+    expect(backBar()).toBeNull();
+    expect(codeOf('README.md')).toBeTruthy();
+  });
+
+  it('stays while browsing, and goes when the code closes', async () => {
+    await followFromApp('Follow within the file');
+    await userEvent.click(within(queueCard('In routes')).getByRole('heading'));
+    expect((await editorEl()).dataset['path']).toBe('src/routes.ts');
+    expect(backBar()).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Close code view' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: /^Code of / })).toBeNull());
+    await userEvent.click(within(queueCard('Open redirect')).getByRole('heading'));
+    await editorEl();
+    expect(backBar()).toBeNull();
   });
 });

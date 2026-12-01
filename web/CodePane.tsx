@@ -4,9 +4,10 @@ import type { ChangedFile, ReviewThread } from './api';
 import type { ChatTurns } from './chatTurns';
 import { CodeFileView } from './CodeFileView';
 import type { DraftsApi } from './draftQueue';
+import { where } from './ExplainPanel';
 import { NodeChat } from './NodeChat';
 import { ResizeHandle, useResizableWidth } from './resizable';
-import { type CodeView, fileTarget, useReviewFocus } from './reviewFocus';
+import { type CodeView, type ExplainOrigin, fileTarget, useReviewFocus } from './reviewFocus';
 import { modalIsOpen } from './sessionPanels';
 import {
   THREAD_MODES,
@@ -79,6 +80,9 @@ export function CodePane({
           onClose={() => setClosing(true)}
         />
       </div>
+      {focus.origin && (
+        <BackBar origin={focus.origin} onBack={focus.back} onDismiss={focus.dismissBack} />
+      )}
       <div role="tabpanel" className="code-pane-body">
         {chatNode !== null && (
           <NodeChat key={chatNode} nodeId={chatNode} label={view.title} chat={chat} />
@@ -127,6 +131,38 @@ function useClosing(close: () => void): [closing: boolean, setClosing: (closing:
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return [closing, setClosing];
+}
+
+// After following a reference from an explanation (#68): back to where it was, reopened.
+function BackBar({
+  origin,
+  onBack,
+  onDismiss,
+}: {
+  origin: ExplainOrigin;
+  onBack: () => void;
+  onDismiss: () => void;
+}) {
+  const name = origin.path.slice(origin.path.lastIndexOf('/') + 1);
+  return (
+    <div className="explain-back">
+      <button
+        className="btn-subtle explain-back-to truncate"
+        title={`Back to ${where(origin.path, origin.range)} and its explanation`}
+        onClick={onBack}
+      >
+        ← Back to Explain <code>{where(name, origin.range)}</code>
+      </button>
+      <button
+        className="btn-subtle"
+        aria-label="Dismiss Back to Explain"
+        title="Dismiss"
+        onClick={onDismiss}
+      >
+        ✕
+      </button>
+    </div>
+  );
 }
 
 // The code view's way through the PR's changed files: previous, next, or pick one.
