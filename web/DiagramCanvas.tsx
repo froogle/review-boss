@@ -214,8 +214,15 @@ export function DiagramCanvas({
       });
     });
   }, []);
-  const setAll = (expanded: boolean) =>
+  // Expand all / Collapse all also re-frame the map, on every press (#64).
+  const [refits, setRefits] = useState(0);
+  // The map reflows as the boxes glide: the fit frames it, and a fit on nodes frames it once more
+  // when they have settled (see useFit).
+  const setAll = (expanded: boolean) => {
+    fitting.current = { until: performance.now() + 400, reflowed: true };
     setDetail({ type: 'set', ids: (drawn?.groups ?? []).map((g) => g.id), expanded });
+    setRefits((n) => n + 1);
+  };
 
   const nodes = useMemo<FlowNode[]>(() => {
     const focusClass = (id: string): { className?: string } => {
@@ -312,6 +319,17 @@ export function DiagramCanvas({
   ]);
   // Moving between levels of detail, everything glides to its new place (not while dragging).
   const tweened = useTween(nodes, collapsedKey);
+  // Each node's size is set, and given as measured too: React Flow holds a fit on nodes until
+  // every node is measured, and a node object it hasn't seen counts as unmeasured until its size
+  // changes on screen. So a re-frame on nodes runs at once, even when nothing changed size (#64).
+  const shown = useMemo<FlowNode[]>(
+    () =>
+      (drag ? nodes : tweened).map((n) => ({
+        ...n,
+        measured: { width: n.width ?? 0, height: n.height ?? 0 },
+      })),
+    [drag, nodes, tweened],
+  );
 
   // Dragging moves the card live; the drop is saved as the card's position plus the lane and
   // group under it.
@@ -344,12 +362,13 @@ export function DiagramCanvas({
     [shownGraph, ends, focusId, tipped],
   );
 
-  // Re-frame after a new layout, when a node is opened or closed, and whenever the canvas
-  // resizes (the split, the drafts panel, the window): the open node with its direct
-  // neighbours, or the whole map.
+  // Re-frame after a new layout, when a node is opened or closed, after Expand all / Collapse
+  // all, and whenever the canvas resizes (the split, the drafts panel, the window): the open node
+  // with its direct neighbours, or the whole map. Both keys only grow, so their sum changes
+  // whenever either does.
   const fitFloor =
     placed !== null && placed.groups.length > 0 ? MIN_FIT_ZOOM_GROUPED : MIN_FIT_ZOOM;
-  useFit({ box, flow, fitting, live, placed, openNodeId, refitKey, fitFloor });
+  useFit({ box, flow, fitting, live, placed, openNodeId, refitKey: refitKey + refits, fitFloor });
 
   if (error !== null && error !== '')
     return <p role="alert">Could not lay out the diagram: {error}</p>;
@@ -363,7 +382,7 @@ export function DiagramCanvas({
       onPointerLeave={() => (pointer.current = null)}
     >
       <ReactFlow
-        nodes={drag ? nodes : tweened}
+        nodes={shown}
         edges={edges}
         nodeTypes={nodeTypes}
         onInit={(f) => (flow.current = f)}

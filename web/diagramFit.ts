@@ -45,7 +45,10 @@ export function useFit(inputs: FitInputs): void {
       if (!f) return;
       // The zoom changes the level of detail, and so the map: that reflow is framed here, not
       // anchored (see the anchor in DiagramCanvas).
-      fitting.current = { until: performance.now() + 400, reflowed: false };
+      // A reflow already under way (Expand all / Collapse all, #64) is framed once more too.
+      const prior = fitting.current;
+      const reflowing = prior !== null && prior.reflowed && performance.now() < prior.until;
+      fitting.current = { until: performance.now() + 400, reflowed: reflowing };
       const target = fitTarget(
         live.current,
         { width: el.clientWidth, height: el.clientHeight },

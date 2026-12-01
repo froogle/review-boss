@@ -90,6 +90,8 @@ const cartographer: AgentRun = {
   extraInstructions: null,
 };
 
+// The graph the diagram endpoint serves.
+let served: Diagram;
 let expandResult: () => Promise<Response>;
 // The list of nodes with a chat thread (#45), and the answer to each chat question.
 let chatList: () => Promise<Response>;
@@ -111,7 +113,7 @@ function stubApi() {
         runId: 4,
         createdAt: '2026-11-28T12:01:00.000Z',
         layout: { positions: {}, layers: {}, groups: {} },
-        graph,
+        graph: served,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
     if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST') return chatAnswer(init);
@@ -166,6 +168,7 @@ beforeEach(() => {
   stubReactFlowGlobals();
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
+  served = graph;
   expandResult = async () => new Response('not found', { status: 404 });
   chatList = async () => Response.json({ nodeIds: [] });
   chatAnswer = () => new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
@@ -181,7 +184,7 @@ async function showDiagram() {
   const fetchMock = stubApi();
   render(<SessionView session={session} onClosed={() => {}} />);
   for (const es of FakeEventSource.instances) es.emit('runs', [cartographer]);
-  await screen.findByText('App routes', {}, { timeout: 5000 });
+  await screen.findByText(served.nodes[0]?.label ?? '', {}, { timeout: 5000 });
   return fetchMock;
 }
 
@@ -650,82 +653,98 @@ describe('chat turns outlive the Chat tab (integration B1)', () => {
   });
 });
 
-describe('switching the open node (#49)', () => {
-  // `12px, 3.5px` as numbers.
-  const px = (s: string) => s.split(',').map((v) => Number(v.trim().replace(/px$/, '')));
-  // The viewport as drawn: React Flow's `translate(x, y) scale(k)` on its viewport element.
-  const viewport = () => {
-    const t = document.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
-    const m = /translate\(([^)]*)\) scale\(([^)]*)\)/.exec(t);
-    if (!m) throw new Error(`no viewport transform in "${t}"`);
-    const [x = 0, y = x] = px(m[1] ?? '');
-    return { x, y, k: Number(m[2]), raw: t };
-  };
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-  // Waits until the viewport has stopped moving, and returns it.
-  async function settled() {
-    let last = '';
-    await vi.waitFor(
-      () => {
-        const now = viewport().raw;
-        const same = now === last;
-        last = now;
-        if (!same) throw new Error('still moving');
-      },
-      { timeout: 3000, interval: 100 },
-    );
-    return viewport();
-  }
-  // A node's centre on the map, from where it is drawn.
-  const centreOf = (id: string) => {
-    const node = document.querySelector<HTMLElement>(
-      `.react-flow__node[data-id="${CSS.escape(id)}"]`,
-    );
-    const at = /translate\(([^)]*)\)/.exec(node?.style.transform ?? '')?.[1];
-    if (!node || at === undefined) throw new Error(`${id} is not drawn`);
-    const [left = 0, top = 0] = px(at);
-    const [width = 0, height = 0] = px(`${node.style.width}, ${node.style.height}`);
-    return { cx: left + width / 2, cy: top + height / 2 };
-  };
-  // The diagram on an 800×600 canvas, with App routes open and framed.
-  async function openOnCanvas() {
-    // A browser's ResizeObserver reports the canvas once when it starts observing: d3 needs that
-    // size to animate, and a fit from it must not follow the pan.
-    vi.stubGlobal(
-      'ResizeObserver',
-      class implements ResizeObserver {
-        constructor(private readonly cb: ResizeObserverCallback) {}
-        observe(target: Element) {
-          const contentRect = DOMRectReadOnly.fromRect({ width: 800, height: 600 });
-          const sizes = { target, contentRect, borderBoxSize: [], contentBoxSize: [] };
-          queueMicrotask(() => {
-            this.cb([{ ...sizes, devicePixelContentBoxSize: [] }], this);
-          });
-        }
-        unobserve() {}
-        disconnect() {}
-      },
-    );
-    await showDiagram();
-    const renderer = document.querySelector<HTMLElement>('.react-flow__renderer');
-    if (!renderer) throw new Error('no React Flow renderer');
-    Object.defineProperties(renderer, {
-      offsetWidth: { value: 800 },
-      offsetHeight: { value: 600 },
-    });
-    await act(async () => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    await settled();
-    await openNode('App routes');
-    return settled();
-  }
-  // Where the viewport is with the node's centre in the canvas's centre at zoom `k`.
-  const centredOn = (id: string, k: number) => {
-    const { cx, cy } = centreOf(id);
-    return { x: 400 - cx * k, y: 300 - cy * k };
-  };
+// The #49 harness: the viewport and the nodes as React Flow draws them.
+// `12px, 3.5px` as numbers.
+const px = (s: string) => s.split(',').map((v) => Number(v.trim().replace(/px$/, '')));
+// The viewport as drawn: React Flow's `translate(x, y) scale(k)` on its viewport element.
+const viewport = () => {
+  const t = document.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+  const m = /translate\(([^)]*)\) scale\(([^)]*)\)/.exec(t);
+  if (!m) throw new Error(`no viewport transform in "${t}"`);
+  const [x = 0, y = x] = px(m[1] ?? '');
+  return { x, y, k: Number(m[2]), raw: t };
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// Waits until the viewport (and whatever else `read` shows) has stopped moving, and returns it.
+async function settled(read = () => '') {
+  let last = '';
+  await vi.waitFor(
+    () => {
+      const now = viewport().raw + read();
+      const same = now === last;
+      last = now;
+      if (!same) throw new Error('still moving');
+    },
+    { timeout: 3000, interval: 100 },
+  );
+  return viewport();
+}
+// Where a node is drawn on the map.
+const boxOf = (node: HTMLElement | null, id: string) => {
+  const at = /translate\(([^)]*)\)/.exec(node?.style.transform ?? '')?.[1];
+  if (!node || at === undefined) throw new Error(`${id} is not drawn`);
+  const [left = 0, top = 0] = px(at);
+  const [width = 0, height = 0] = px(`${node.style.width}, ${node.style.height}`);
+  return { left, top, width, height };
+};
+const nodeEl = (id: string) =>
+  document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+// A node's centre on the map, from where it is drawn.
+const centreOf = (id: string) => {
+  const { left, top, width, height } = boxOf(nodeEl(id), id);
+  return { cx: left + width / 2, cy: top + height / 2 };
+};
+// The diagram on an 800×600 canvas, framed.
+async function onCanvas() {
+  // A browser's ResizeObserver reports the canvas once when it starts observing: d3 needs that
+  // size to animate, and a fit from it must not follow the pan.
+  vi.stubGlobal(
+    'ResizeObserver',
+    class implements ResizeObserver {
+      constructor(private readonly cb: ResizeObserverCallback) {}
+      observe(target: Element) {
+        const contentRect = DOMRectReadOnly.fromRect({ width: 800, height: 600 });
+        const sizes = { target, contentRect, borderBoxSize: [], contentBoxSize: [] };
+        queueMicrotask(() => {
+          this.cb([{ ...sizes, devicePixelContentBoxSize: [] }], this);
+        });
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  await showDiagram();
+  const renderer = document.querySelector<HTMLElement>('.react-flow__renderer');
+  if (!renderer) throw new Error('no React Flow renderer');
+  Object.defineProperties(renderer, {
+    offsetWidth: { value: 800 },
+    offsetHeight: { value: 600 },
+  });
+  // The fit reads the size of the canvas it frames (the box React Flow fills).
+  const box = document.querySelector<HTMLElement>('.diagram-flow');
+  if (!box) throw new Error('no diagram canvas');
+  Object.defineProperties(box, {
+    clientWidth: { value: 800 },
+    clientHeight: { value: 600 },
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  return settled();
+}
+// The same, with App routes open and framed.
+async function openOnCanvas() {
+  await onCanvas();
+  await openNode('App routes');
+  return settled();
+}
+// Where the viewport is with the node's centre in the canvas's centre at zoom `k`.
+const centredOn = (id: string, k: number) => {
+  const { cx, cy } = centreOf(id);
+  return { x: 400 - cx * k, y: 300 - cy * k };
+};
 
+describe('switching the open node (#49)', () => {
   it('pans to the new node at the zoom set by hand, without a second fit', async () => {
     await openOnCanvas();
     // Zoomed in by hand past the zoom a fit on an open node allows (at most 1).
@@ -781,5 +800,195 @@ describe('switching the open node (#49)', () => {
     expect(end.k).toBe(k);
     expect(end.x).toBeCloseTo(centredOn('app', k).x, 1);
     expect(end.y).toBeCloseTo(centredOn('app', k).y, 1);
+  });
+});
+
+describe('Expand all / Collapse all re-frame the map (#64)', () => {
+  // Two layers; a group of two components inside a top-level group, and a group of controllers.
+  const grouped: Diagram = {
+    version: 3,
+    layers: [
+      { id: 'views', label: 'Views' },
+      { id: 'controllers', label: 'Controllers' },
+    ],
+    groups: [
+      { id: 'ui', label: 'Parcels UI', layer: 'views' },
+      { id: 'page', label: 'Parcels page', layer: 'views', parent: 'ui' },
+      { id: 'ctrls', label: 'Parcel controllers', layer: 'controllers' },
+    ],
+    nodes: [
+      {
+        id: 'show',
+        label: 'Parcel show',
+        kind: 'ui',
+        layer: 'views',
+        group: 'page',
+        files: ['src/app.ts'],
+        changed: true,
+      },
+      {
+        id: 'table',
+        label: 'Parcels table',
+        kind: 'ui',
+        layer: 'views',
+        group: 'page',
+        files: ['src/table.ts'],
+        changed: false,
+      },
+      {
+        id: 'c1',
+        label: 'ParcelController',
+        kind: 'controller',
+        layer: 'controllers',
+        group: 'ctrls',
+        files: ['src/routes.ts'],
+        changed: true,
+      },
+      {
+        id: 'c2',
+        label: 'BulkController',
+        kind: 'controller',
+        layer: 'controllers',
+        group: 'ctrls',
+        files: ['src/bulk.ts'],
+        changed: false,
+      },
+    ],
+    edges: [
+      { from: 'show', to: 'table' },
+      { from: 'c1', to: 'show' },
+      { from: 'c2', to: 'show' },
+    ],
+  };
+  // The box drawn boxes span on screen, through the viewport.
+  const onScreen = (boxes: ReturnType<typeof boxOf>[]) => {
+    const { x, y, k } = viewport();
+    const left = Math.min(...boxes.map((b) => b.left));
+    const top = Math.min(...boxes.map((b) => b.top));
+    const right = Math.max(...boxes.map((b) => b.left + b.width));
+    const bottom = Math.max(...boxes.map((b) => b.top + b.height));
+    return { left: x + left * k, top: y + top * k, right: x + right * k, bottom: y + bottom * k };
+  };
+  // The map on screen: the box its lanes span.
+  const mapOnScreen = () => {
+    const lanes = [
+      ...document.querySelectorAll<HTMLElement>('.react-flow__node[data-id^="lane:"]'),
+    ];
+    if (lanes.length === 0) throw new Error('no lanes drawn');
+    return onScreen(lanes.map((l) => boxOf(l, 'lane')));
+  };
+  const press = (name: 'Expand all' | 'Collapse all') =>
+    userEvent.click(screen.getByRole('button', { name }));
+
+  // Eight layers, each a group of two: too wide to fit at the zoom floor.
+  const wide: Diagram = {
+    version: 3,
+    layers: Array.from({ length: 8 }, (_, i) => ({ id: `l${i}`, label: `Layer ${i}` })),
+    groups: Array.from({ length: 8 }, (_, i) => ({
+      id: `g${i}`,
+      label: `Group ${i}`,
+      layer: `l${i}`,
+    })),
+    nodes: Array.from({ length: 16 }, (_, i) => ({
+      id: `n${i}`,
+      label: `Node ${i}`,
+      kind: 'service' as const,
+      layer: `l${i >> 1}`,
+      group: `g${i >> 1}`,
+      files: [`src/n${i}.ts`],
+      changed: i === 0,
+    })),
+    edges: Array.from({ length: 15 }, (_, i) => ({ from: `n${i}`, to: `n${i + 1}` })),
+  };
+  // Settled: the viewport, and the map in it (the boxes glide to their new places).
+  const mapSettled = async () => {
+    await settled(() => JSON.stringify(mapOnScreen()));
+    return mapOnScreen();
+  };
+  const expectCentred = (m: { left: number; top: number; right: number; bottom: number }) => {
+    expect((m.left + m.right) / 2).toBeCloseTo(400, 0);
+    expect((m.top + m.bottom) / 2).toBeCloseTo(300, 0);
+  };
+  const summaries = () =>
+    [...document.querySelectorAll('.diagram-summary-label')].map((l) => l.textContent);
+  const groupLabels = () =>
+    [...document.querySelectorAll('.diagram-group-label')].map((l) => l.textContent);
+
+  it('with no node open, each press frames the whole map, centred, and keeps the groups as the button set them', async () => {
+    served = grouped;
+    await onCanvas();
+    await press('Collapse all');
+    expectCentred(await mapSettled());
+    expect(summaries()).toEqual(['Parcels UI', 'Parcel controllers']);
+
+    await press('Expand all');
+    expectCentred(await mapSettled());
+    expect(summaries()).toEqual([]);
+    expect(groupLabels()).toEqual(['Parcels UI', 'Parcels page', 'Parcel controllers']);
+  });
+
+  it('pins a map too big to fit at the zoom floor top-left; the fit keeps the groups the button opened', async () => {
+    served = wide;
+    await onCanvas();
+    await press('Expand all');
+    const m = await mapSettled();
+    expect(viewport().k).toBeCloseTo(0.45, 5);
+    expect(m.left).toBeCloseTo(32, 0);
+    expect(m.top).toBeCloseTo(32, 0);
+    // At this zoom the level of detail would draw each group as one box: Expand all wins.
+    expect(summaries()).toEqual([]);
+    expect(groupLabels()).toHaveLength(8);
+
+    await press('Collapse all');
+    const c = await mapSettled();
+    expect(c.left).toBeCloseTo(32, 0);
+    expect(c.top).toBeCloseTo(32, 0);
+    expect(summaries()).toHaveLength(8);
+  });
+
+  it('re-frames on a press that changes nothing', async () => {
+    served = grouped;
+    await onCanvas();
+    await press('Expand all');
+    const framed = await mapSettled();
+    await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
+    expect(await mapSettled()).not.toEqual(framed);
+
+    await press('Expand all');
+    const again = await mapSettled();
+    expectCentred(again);
+    expect(again.left).toBeCloseTo(framed.left, 0);
+    expect(again.right).toBeCloseTo(framed.right, 0);
+  });
+
+  // Parcel show open, then zoomed in by hand.
+  async function openAndZoomIn() {
+    served = grouped;
+    await onCanvas();
+    await openNode('Parcel show');
+    await mapSettled();
+    await userEvent.click(screen.getByRole('button', { name: /zoom in/i }));
+    await mapSettled();
+    expect(viewport().k).toBeGreaterThan(1);
+  }
+  // The boxes `ids` on screen, together.
+  const boxesOnScreen = (ids: string[]) => onScreen(ids.map((id) => boxOf(nodeEl(id), id)));
+
+  it('with a node open, frames the open node and its neighbours', async () => {
+    await openAndZoomIn();
+    await press('Collapse all');
+    await mapSettled();
+    // Parcel show's group stays open; its controllers are one box.
+    expect(summaries()).toEqual(['Parcel controllers']);
+    expect(viewport().k).toBeLessThanOrEqual(1);
+    expectCentred(boxesOnScreen(['show', 'table', 'group:ctrls']));
+  });
+
+  it('with a node open, a press that changes nothing frames it too', async () => {
+    await openAndZoomIn();
+    await press('Expand all');
+    await mapSettled();
+    expect(viewport().k).toBeLessThanOrEqual(1);
+    expectCentred(boxesOnScreen(['show', 'table', 'c1', 'c2']));
   });
 });
