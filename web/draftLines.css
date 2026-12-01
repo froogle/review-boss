@@ -1,9 +1,34 @@
 /* Draft decorations in the head editor: on-diff drafts amber, off-diff grey (tokens in web/styles.css). */
+/* One outline per draft (edge classes from web/draftEdges.ts), drawn as inset shadows so it adds no height. */
 .rb-draft-on {
-  background: color-mix(in srgb, var(--draft-on) 15%, transparent);
+  --edge-c: var(--draft-on);
+  --edge-w: 1px;
 }
 .rb-draft-off {
-  background: color-mix(in srgb, var(--draft-off) 15%, transparent);
+  --edge-c: var(--draft-off);
+  --edge-w: 1px;
+}
+/* The current draft (selected in the diagram, the queue, the margin or here): a thicker accent
+   outline, above other drafts' edges where they coincide. */
+.rb-draft-current {
+  --edge-c: var(--accent);
+  --edge-w: 2px;
+  z-index: 1;
+}
+.rb-draft-sides {
+  --edge-top: 0px;
+  --edge-bottom: 0px;
+  box-shadow:
+    inset var(--edge-w) 0 0 var(--edge-c),
+    inset calc(-1 * var(--edge-w)) 0 0 var(--edge-c),
+    inset 0 var(--edge-top) 0 var(--edge-c),
+    inset 0 calc(-1 * var(--edge-bottom)) 0 var(--edge-c);
+}
+.rb-draft-top {
+  --edge-top: var(--edge-w);
+}
+.rb-draft-bottom {
+  --edge-bottom: var(--edge-w);
 }
 .rb-draft-on-gutter {
   background: var(--draft-on);
@@ -14,11 +39,4 @@
   background: var(--draft-off);
   width: 4px !important;
   margin-left: 2px;
-}
-/* The current draft (selected in the diagram, the queue, the margin or here): a stronger wash and an outline. */
-.rb-draft-current {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--accent),
-    inset 0 -1px 0 var(--accent);
 }

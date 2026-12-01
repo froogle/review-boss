@@ -3,6 +3,12 @@ import './diffTheme.css';
 import * as monaco from 'monaco-editor';
 
 import { THEMES } from '../shared/themes';
+import {
+  alphaHex,
+  INSERTED_GUTTER_ALPHA,
+  INSERTED_LINE_ALPHA,
+  INSERTED_TEXT_ALPHA,
+} from './diffWash';
 
 // Monaco theme built from the current colour theme's tokens (web/themes.css), read from the CSS
 // custom properties (tokens used here must be #rrggbb: alpha is appended). Light themes build on
@@ -56,9 +62,9 @@ function build(): monaco.editor.IStandaloneThemeData {
       'widget.shadow': `${token('--shadow')}59`,
       'diffEditor.border': token('--border'),
       'diffEditor.diagonalFill': '#00000000',
-      'diffEditor.insertedLineBackground': `${added}1f`,
-      'diffEditor.insertedTextBackground': `${added}4d`,
-      'diffEditorGutter.insertedLineBackground': `${added}2e`,
+      'diffEditor.insertedLineBackground': added + alphaHex(INSERTED_LINE_ALPHA),
+      'diffEditor.insertedTextBackground': added + alphaHex(INSERTED_TEXT_ALPHA),
+      'diffEditorGutter.insertedLineBackground': added + alphaHex(INSERTED_GUTTER_ALPHA),
       'diffEditor.removedLineBackground': `${faint}0d`,
       'diffEditor.removedTextBackground': `${faint}14`,
       'diffEditorGutter.removedLineBackground': `${faint}0d`,
