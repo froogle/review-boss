@@ -3,7 +3,12 @@ import './diffTheme.css';
 import * as monaco from 'monaco-editor';
 
 import { THEMES } from '../shared/themes';
-import { INSERTED_GUTTER_ALPHA, INSERTED_LINE_ALPHA, INSERTED_TEXT_ALPHA } from './diffWash';
+import {
+  alphaHex,
+  INSERTED_GUTTER_ALPHA,
+  INSERTED_LINE_ALPHA,
+  INSERTED_TEXT_ALPHA,
+} from './diffWash';
 
 // Monaco theme built from the current colour theme's tokens (web/themes.css), read from the CSS
 // custom properties (tokens used here must be #rrggbb: alpha is appended). Light themes build on
@@ -21,9 +26,6 @@ export function monacoFontSize(): number {
   const scale = Number(getComputedStyle(document.documentElement).getPropertyValue('--font-scale'));
   return Math.round(BASE_FONT_SIZE * (scale === 0 || Number.isNaN(scale) ? 1 : scale));
 }
-
-// A colour's alpha suffix: 0x1f -> '1f'.
-const hex = (alpha: number) => alpha.toString(16).padStart(2, '0');
 
 function build(): monaco.editor.IStandaloneThemeData {
   const css = getComputedStyle(document.documentElement);
@@ -60,9 +62,9 @@ function build(): monaco.editor.IStandaloneThemeData {
       'widget.shadow': `${token('--shadow')}59`,
       'diffEditor.border': token('--border'),
       'diffEditor.diagonalFill': '#00000000',
-      'diffEditor.insertedLineBackground': added + hex(INSERTED_LINE_ALPHA),
-      'diffEditor.insertedTextBackground': added + hex(INSERTED_TEXT_ALPHA),
-      'diffEditorGutter.insertedLineBackground': added + hex(INSERTED_GUTTER_ALPHA),
+      'diffEditor.insertedLineBackground': added + alphaHex(INSERTED_LINE_ALPHA),
+      'diffEditor.insertedTextBackground': added + alphaHex(INSERTED_TEXT_ALPHA),
+      'diffEditorGutter.insertedLineBackground': added + alphaHex(INSERTED_GUTTER_ALPHA),
       'diffEditor.removedLineBackground': `${faint}0d`,
       'diffEditor.removedTextBackground': `${faint}14`,
       'diffEditorGutter.removedLineBackground': `${faint}0d`,

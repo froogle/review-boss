@@ -40,11 +40,10 @@ function channelValue(hex: string, i: number): number {
   return Number.parseInt(hex.slice(i, i + 2), 16);
 }
 
-// `fg` at `alpha` (0-255) over the opaque `bg`, rounded per channel as the browser composites.
+// `fg` at `alpha` (0-1) over the opaque `bg`, rounded per channel as the browser composites.
 function blend(fg: string, bg: string, alpha: number): string {
-  const a = alpha / 255;
   const channel = (i: number): string =>
-    Math.round(channelValue(fg, i) * a + channelValue(bg, i) * (1 - a))
+    Math.round(channelValue(fg, i) * alpha + channelValue(bg, i) * (1 - alpha))
       .toString(16)
       .padStart(2, '0');
   return `#${channel(1)}${channel(3)}${channel(5)}`;

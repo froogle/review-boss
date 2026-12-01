@@ -37,15 +37,15 @@ describe('theme token blocks (web/themes.css)', () => {
 });
 
 describe('contrast on the diff washes (#73)', () => {
-  // White --added over a black --surface: the inserted-line wash at 0x1f is #1f1f1f, and the
-  // changed characters' wash (0x20) stacked on it is #3b3b3b (31 + 224 × 32/255 = 59.1, rounded).
-  // Put those colours in two other tokens to compare against the existing token checks.
+  // White --added over a black --surface: the inserted-line wash at 0.12 is #1f1f1f (30.6,
+  // rounded), and the changed characters' wash (0.12) stacked on it is #3a3a3a (31 + 224 × 0.12 =
+  // 57.9, rounded). Put those colours in two other tokens to compare against the token checks.
   const theme = {
     ...navy,
     surface: '#000000',
     added: '#ffffff',
     bg: '#1f1f1f',
-    'surface-raised': '#3b3b3b',
+    'surface-raised': '#3a3a3a',
   };
   const results = checkThemes(new Map([['t', theme]]));
   const ratio = (fg: string, on: string) => results.find((r) => r.fg === fg && r.on === on)?.ratio;
