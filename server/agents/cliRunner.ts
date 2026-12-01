@@ -125,8 +125,7 @@ function finishWithResult(e: JsonObject, run: Run) {
   };
   run.push({ type: 'usage', usage });
   if (e['subtype'] !== 'success' || Boolean(e['is_error'])) {
-    const subtype = e['subtype'];
-    run.fail(`claude finished with ${typeof subtype === 'string' ? subtype : 'an error'}`);
+    run.fail(resultError(e));
     return;
   }
   const output = e['structured_output'];
@@ -139,6 +138,15 @@ function finishWithResult(e: JsonObject, run: Run) {
   const model =
     modelUsage === undefined || modelUsage === null ? undefined : Object.keys(modelUsage)[0];
   run.succeed(output, usage, model ?? null);
+}
+
+// A failed result names its subtype, except success (a rejected API call is_error with subtype
+// success, #52), and adds the reason claude gave in result, if any.
+function resultError(e: JsonObject): string {
+  const subtype = e['subtype'];
+  const what = typeof subtype === 'string' && subtype !== 'success' ? subtype : 'an error';
+  const reason = typeof e['result'] === 'string' ? e['result'].trim() : '';
+  return `claude finished with ${what}${reason === '' ? '' : ': ' + reason}`;
 }
 
 // ADR 0001: the CLI flags change often, so fail closed if the session isn't what we asked for.
