@@ -90,8 +90,8 @@ const cartographer: AgentRun = {
   extraInstructions: null,
 };
 
-// The graph the diagram endpoint serves.
-let served: Diagram;
+// The map the diagram GET returns (#63 cases add nodes to it).
+let diagram: Diagram;
 let expandResult: () => Promise<Response>;
 // The list of nodes with a chat thread (#45), and the answer to each chat question.
 let chatList: () => Promise<Response>;
@@ -113,7 +113,7 @@ function stubApi() {
         runId: 4,
         createdAt: '2026-11-28T12:01:00.000Z',
         layout: { positions: {}, layers: {}, groups: {} },
-        graph: served,
+        graph: diagram,
       });
     if (url === '/api/sessions/1/diagram/expand') return expandResult();
     if (url === '/api/sessions/1/diagram/chat' && init?.method === 'POST') return chatAnswer(init);
@@ -168,7 +168,7 @@ beforeEach(() => {
   stubReactFlowGlobals();
   FakeEventSource.instances = [];
   vi.stubGlobal('EventSource', FakeEventSource);
-  served = graph;
+  diagram = graph;
   expandResult = async () => new Response('not found', { status: 404 });
   chatList = async () => Response.json({ nodeIds: [] });
   chatAnswer = () => new Response(`${JSON.stringify({ answer: 'It routes.' })}\n`);
@@ -180,11 +180,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function showDiagram() {
+async function showDiagram(shown = diagram.nodes[0]?.label ?? '') {
   const fetchMock = stubApi();
   render(<SessionView session={session} onClosed={() => {}} />);
   for (const es of FakeEventSource.instances) es.emit('runs', [cartographer]);
-  await screen.findByText(served.nodes[0]?.label ?? '', {}, { timeout: 5000 });
+  await screen.findByText(shown, {}, { timeout: 5000 });
   return fetchMock;
 }
 
@@ -500,6 +500,143 @@ describe('chatting about a node (#42)', () => {
     expect(
       screen.getByRole('button', { name: 'Chat about App routes (has a conversation)' }),
     ).toBeTruthy();
+  });
+
+  // #63: a node's 💬 shows that node's file tabs only, whatever was open before.
+  const tabNames = () =>
+    within(codePane())
+      .getAllByRole('tab')
+      .map((t) => t.textContent);
+  const chatAbout = (label: string) =>
+    userEvent.click(screen.getByRole('button', { name: `Chat about ${label}` }));
+  // B's 💬 left the pane on B's Chat tab, beside exactly B's file tabs.
+  async function expectChatOn(label: string, fileTabs: string[]) {
+    const pane = codePane();
+    expect(pane.getAttribute('aria-label')).toBe(`Code of ${label}`);
+    expect(tabNames()).toEqual([...fileTabs, 'Chat']);
+    expect(within(pane).getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')).toBe(
+      'true',
+    );
+    expect(await within(pane).findByRole('textbox', { name: `Ask about ${label}` })).toBeTruthy();
+  }
+
+  it("💬 on another changed node shows only that node's file tabs, and its tab shows its file (#63)", async () => {
+    diagram = {
+      nodes: [
+        {
+          id: 'routes',
+          label: 'Routes',
+          kind: 'controller',
+          files: ['src/routes.ts'],
+          changed: true,
+        },
+        {
+          id: 'app',
+          label: 'App',
+          kind: 'service',
+          files: ['src/app.ts', 'src/types.ts'],
+          changed: true,
+        },
+      ],
+      edges: [{ from: 'routes', to: 'app' }],
+    };
+    await showDiagram('Routes');
+    await openNode('Routes');
+    expect(tabNames()).toEqual(['src/routes.ts']);
+
+    await chatAbout('App');
+
+    await expectChatOn('App', ['src/app.ts']);
+    await userEvent.click(within(codePane()).getByRole('tab', { name: 'src/app.ts' }));
+    const editor = await within(codePane()).findByTestId('diff-editor');
+    expect(editor.dataset['path']).toBe('src/app.ts');
+    expect(editor.textContent).toBe('head of src/app.ts\n');
+  });
+
+  it('💬 on an unchanged node pulled in by Expand shows only its read-only file tabs (#63)', async () => {
+    expandResult = async () =>
+      Response.json({
+        runId: 4,
+        createdAt: '2026-11-28T12:01:00.000Z',
+        layout: { positions: {}, layers: {}, groups: {} },
+        graph: {
+          nodes: [
+            ...graph.nodes,
+            { id: 'cache', label: 'Cache', kind: 'db', files: ['src/cache.ts'], changed: false },
+            {
+              id: 'store',
+              label: 'Store',
+              kind: 'db',
+              files: ['src/store.ts', 'src/schema.ts'],
+              changed: false,
+            },
+          ],
+          edges: [...graph.edges, { from: 'util', to: 'cache' }, { from: 'util', to: 'store' }],
+        },
+      });
+    await showDiagram();
+    await userEvent.click(screen.getByRole('button', { name: 'Expand neighbours of Util' }));
+    await screen.findByText('Store', {}, { timeout: 5000 });
+    await openNode('Cache');
+    expect(tabNames()).toEqual(['src/cache.ts']);
+
+    await chatAbout('Store');
+
+    await expectChatOn('Store', ['src/store.ts', 'src/schema.ts']);
+    await userEvent.click(within(codePane()).getByRole('tab', { name: 'src/schema.ts' }));
+    const editor = await within(codePane()).findByTestId('code-editor');
+    expect(editor.dataset['path']).toBe('src/schema.ts');
+    expect(editor.textContent).toContain('contents of src/schema.ts');
+  });
+
+  it("💬 on B while A's chat is open keeps the Chat tab selected and replaces A's tabs with B's (#63)", async () => {
+    await showDiagram();
+    await chatAbout('App routes');
+    await expectChatOn('App routes', ['src/app.ts', 'src/routes.ts']);
+
+    await chatAbout('Util');
+    await expectChatOn('Util', ['src/util.ts']);
+
+    await chatAbout('App routes');
+    await expectChatOn('App routes', ['src/app.ts', 'src/routes.ts']);
+    await userEvent.click(within(codePane()).getByRole('tab', { name: 'src/routes.ts' }));
+    expect((await within(codePane()).findByTestId('diff-editor')).dataset['path']).toBe(
+      'src/routes.ts',
+    );
+  });
+
+  it('💬 on a node with no files, after another node was open, shows only the Chat tab (#63)', async () => {
+    diagram = {
+      nodes: [
+        ...graph.nodes,
+        { id: 'queue', label: 'Queue', kind: 'external', files: [], changed: false },
+      ],
+      edges: [...graph.edges, { from: 'app', to: 'queue' }],
+    };
+    await showDiagram();
+    await openNode('App routes');
+
+    await chatAbout('Queue');
+
+    await expectChatOn('Queue', []);
+    expect(within(codePane()).queryByTestId('diff-editor')).toBeNull();
+    expect(within(codePane()).queryByTestId('code-editor')).toBeNull();
+  });
+
+  it("💬 after a single file was opened from the file list shows only the node's tabs (#63)", async () => {
+    await showDiagram();
+    const list = await screen.findByRole('list', { name: 'Changed files' });
+    await userEvent.click(within(list).getByTitle('src/app.ts'));
+    expect(codePane().getAttribute('aria-label')).toBe('Code of src/app.ts');
+    expect(tabNames()).toEqual(['src/app.ts']);
+
+    await chatAbout('Util');
+
+    await expectChatOn('Util', ['src/util.ts']);
+    await userEvent.click(within(codePane()).getByRole('tab', { name: 'src/util.ts' }));
+    expect((await within(codePane()).findByTestId('code-editor')).dataset['path']).toBe(
+      'src/util.ts',
+    );
   });
 
   it('clicking the node itself still opens its code, without a Chat tab', async () => {
@@ -915,7 +1052,7 @@ describe('Expand all / Collapse all re-frame the map (#64)', () => {
     [...document.querySelectorAll('.diagram-group-label')].map((l) => l.textContent);
 
   it('with no node open, each press frames the whole map, centred, and keeps the groups as the button set them', async () => {
-    served = grouped;
+    diagram = grouped;
     await onCanvas();
     await press('Collapse all');
     expectCentred(await mapSettled());
@@ -928,7 +1065,7 @@ describe('Expand all / Collapse all re-frame the map (#64)', () => {
   });
 
   it('pins a map too big to fit at the zoom floor top-left; the fit keeps the groups the button opened', async () => {
-    served = wide;
+    diagram = wide;
     await onCanvas();
     await press('Expand all');
     const m = await mapSettled();
@@ -947,7 +1084,7 @@ describe('Expand all / Collapse all re-frame the map (#64)', () => {
   });
 
   it('re-frames on a press that changes nothing', async () => {
-    served = grouped;
+    diagram = grouped;
     await onCanvas();
     await press('Expand all');
     const framed = await mapSettled();
@@ -963,7 +1100,7 @@ describe('Expand all / Collapse all re-frame the map (#64)', () => {
 
   // Parcel show open, then zoomed in by hand.
   async function openAndZoomIn() {
-    served = grouped;
+    diagram = grouped;
     await onCanvas();
     await openNode('Parcel show');
     await mapSettled();
