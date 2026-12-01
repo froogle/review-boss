@@ -1967,6 +1967,20 @@ ul.file-rows > li > button .truncate {
   font-size: var(--fs-xs);
   border-bottom: 1px solid var(--border);
 }
+/* Back to Explain (#68): a strip under the code bar while a followed reference is showing. */
+.explain-back {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  background: var(--accent-bg);
+  border-bottom: 1px solid var(--border);
+}
+.explain-back-to {
+  flex: 1;
+  text-align: left;
+}
 
 /* Full-screen code view (#24): the code pane takes the whole main area (the diagram stays
    mounted but hidden) and the open file's drafts sit in a right margin beside their lines.

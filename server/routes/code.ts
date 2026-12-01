@@ -1,8 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 
 import { runOnce } from '../agents/runOnce';
-import { getFileDiff, isSafeRepoPath, listChangedFiles, readHeadFile } from '../diff';
-import { buildExplainPrompt, cachedExplanation, explainSpec, saveExplanation } from '../explain';
+import { getFileDiff, isSafeRepoPath, lineCount, listChangedFiles, readHeadFile } from '../diff';
+import {
+  buildExplainPrompt,
+  cachedExplanation,
+  checkSymbols,
+  explainSpec,
+  saveExplanation,
+} from '../explain';
 import { findRepo } from '../github';
 import { EMPTY_CONFIG, largePrOptions } from '../review/config';
 import { getDiffSize } from '../review/largePr';
@@ -145,8 +151,7 @@ export function registerCodeRoutes(app: FastifyInstance, ctx: RouteContext): voi
       const content = file?.content;
       if (typeof content !== 'string')
         return reply.code(404).send({ error: 'No such text file at the PR head' });
-      const lineCount = content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
-      if (sel.endLine < sel.line || sel.endLine > lineCount)
+      if (sel.endLine < sel.line || sel.endLine > lineCount(content))
         return reply.code(400).send({ error: 'Lines are outside the file' });
       const signal = requestSignal(agentRuns, reply.raw, session.id);
 
@@ -154,14 +159,15 @@ export function registerCodeRoutes(app: FastifyInstance, ctx: RouteContext): voi
       if (cached !== undefined)
         return reply
           .type('application/x-ndjson')
-          .send(`${JSON.stringify({ explanation: cached, cached: true })}\n`);
+          .send(`${JSON.stringify({ ...cached, cached: true })}\n`);
 
       const prompt = await buildExplainPrompt({ db, exec, github }, session, sel, content);
       await streamAgentReply(reply, async (onStatus) => {
         const input = { cwd: session.worktreePath, prompt, labels: { pr: runLabel(session) } };
-        const { explanation } = await runOnce(runner, explainSpec(), input, { signal, onStatus });
-        saveExplanation(db, session, sel, explanation, now());
-        return { explanation, cached: false };
+        const out = await runOnce(runner, explainSpec(), input, { signal, onStatus });
+        const answer = { ...out, symbols: await checkSymbols(rangeOf(session), out.symbols) };
+        saveExplanation(db, session, sel, answer, now());
+        return { ...answer, cached: false };
       });
     },
   );

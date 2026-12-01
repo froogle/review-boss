@@ -135,6 +135,10 @@ export function isSafeRepoPath(path: string): boolean {
   );
 }
 
+// The number of lines in a text file's content (a final newline ends the last line).
+export const lineCount = (content: string): number =>
+  content.split('\n').length - (content.endsWith('\n') ? 1 : 0);
+
 // Any file as it is at the PR head, changed or not (spec §8 read-only view). Read from git
 // objects, never the filesystem. Undefined if it isn't a file at head.
 export async function readHeadFile(range: DiffRange, path: string): Promise<HeadFile | undefined> {

@@ -1,14 +1,18 @@
 import * as monaco from 'monaco-editor';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { LineRange } from './api';
 import { ExplainPanel } from './ExplainPanel';
+import { type ScrollSpot, type TextSelection, useReviewFocus } from './reviewFocus';
 
 // "Explain this code" in any code view (#25): a small "?" Monaco content widget at the end of a
 // non-empty selection; clicking it opens the ExplainPanel in a popover widget anchored there.
 // Beside it, "Comment" opens the comment form for the selected lines and focuses it.
 // Clicks and selections still reach the editor as before, so select-to-comment is unaffected.
+// The answer's `path:line` references follow through review focus (#67); outside a session
+// (no review focus) they stay plain. Following one leaves a way back (#68): when review focus asks,
+// the widget restores the selection and scroll and reopens the explanation there.
 
 const { BELOW, ABOVE } = monaco.editor.ContentWidgetPositionPreference;
 
@@ -23,13 +27,21 @@ const linesOf = (s: monaco.Selection): LineRange => ({
 
 const sameRange = (a: LineRange, b: LineRange) => a.line === b.line && a.endLine === b.endLine;
 
+const scrollSpot = (editor: monaco.editor.ICodeEditor): ScrollSpot => {
+  const line = editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+  return { line, offset: editor.getScrollTop() - editor.getTopForLineNumber(line) };
+};
+const scrollTo = (editor: monaco.editor.ICodeEditor, { line, offset }: ScrollSpot) =>
+  editor.setScrollTop(editor.getTopForLineNumber(line) + offset);
+
 export function useExplainWidget(
   editor: monaco.editor.ICodeEditor | null,
   sessionId: number | undefined,
   path: string,
   onComment: (range: LineRange) => void, // the editor's onSelectLines: shows the comment form
+  diff?: monaco.editor.IDiffEditor | null, // when `editor` is a diff's head side
 ): ReactNode {
-  type Anchor = { range: LineRange; position: monaco.IPosition };
+  type Anchor = { range: LineRange; position: monaco.IPosition; selection: TextSelection };
   const [selection, setSelection] = useState<Anchor | null>(null);
   const [open, setOpen] = useState<Anchor | null>(null);
   const [buttonNode, popoverNode] = useMemo(() => {
@@ -47,12 +59,41 @@ export function useExplainWidget(
     setOpen(null);
   }, [path]);
 
+  // Memoised, so a re-render doesn't remount the answer's reference buttons (losing keyboard focus).
+  const focus = useReviewFocus();
+  // Read at the click: the scroll then is where Back returns to.
+  const jump = useMemo(
+    () =>
+      focus && editor && open
+        ? focus.explainJump(() => ({
+            path,
+            range: open.range,
+            selection: open.selection,
+            scroll: scrollSpot(editor),
+          }))
+        : undefined,
+    [focus, editor, open, path],
+  );
+  const close = useCallback(() => {
+    setOpen(null);
+    editor?.focus();
+  }, [editor]);
+
   useEffect(() => {
     if (!editor || sessionId === undefined) return;
     const subs = [
       editor.onDidChangeCursorSelection((e) => {
         const s = e.selection;
-        setSelection(s.isEmpty() ? null : { range: linesOf(s), position: s.getEndPosition() });
+        const { startLineNumber, startColumn, endLineNumber, endColumn } = s;
+        setSelection(
+          s.isEmpty()
+            ? null
+            : {
+                range: linesOf(s),
+                position: s.getEndPosition(),
+                selection: { startLineNumber, startColumn, endLineNumber, endColumn },
+              },
+        );
       }),
       editor.onKeyDown((e) => {
         if (e.keyCode === monaco.KeyCode.Escape) setOpen(null);
@@ -62,6 +103,33 @@ export function useExplainWidget(
       for (const s of subs) s.dispose();
     };
   }, [editor, sessionId]);
+
+  // Back to Explain (#68). Effect order matters here: this runs after the [path] reset above (a
+  // remount's reset would otherwise close the reopened popover), and DiffEditor / CodeEditor call
+  // useReveal before this hook, so on a remount the restored scroll wins over a reveal.
+  // @monaco-editor/react sets the model before onMount, so a non-null editor already has it.
+  const reopen = focus?.reopen;
+  const reopened = focus?.reopened;
+  useEffect(() => {
+    if (!editor || sessionId === undefined || !reopen || !reopened || reopen.path !== path) return;
+    const { selection: sel, scroll } = reopen;
+    editor.setSelection(sel);
+    scrollTo(editor, scroll);
+    // The inline diff adds its removed-line zones once the diff is computed, moving the lines
+    // down: restore again then. (Not disposed on cleanup: reopened() re-runs this effect at once.)
+    if (diff && !diff.getLineChanges()) {
+      const sub = diff.onDidUpdateDiff(() => {
+        sub.dispose();
+        scrollTo(editor, scroll);
+      });
+    }
+    setOpen({
+      range: reopen.range,
+      position: { lineNumber: sel.endLineNumber, column: sel.endColumn },
+      selection: sel,
+    });
+    reopened();
+  }, [editor, diff, sessionId, path, reopen, reopened]);
 
   const showButton = selection !== null && !(open && sameRange(open.range, selection.range));
   useContentWidget(
@@ -99,7 +167,11 @@ export function useExplainWidget(
             className="explain-button"
             aria-label="Explain selection"
             title="Explain this code"
-            onClick={() => selection && setOpen(selection)}
+            onClick={() => {
+              if (!selection) return;
+              setOpen(selection);
+              focus?.explainStarted(); // a new Explain replaces the way back (#68)
+            }}
           >
             ?
           </button>
@@ -134,10 +206,8 @@ export function useExplainWidget(
             sessionId={sessionId}
             path={path}
             range={open.range}
-            onClose={() => {
-              setOpen(null);
-              editor.focus();
-            }}
+            onClose={close}
+            jump={jump}
           />,
           popoverNode,
         )}
