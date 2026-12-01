@@ -286,6 +286,55 @@ describe('CLI AgentRunner', () => {
     });
   });
 
+  // #52: a rejected API call still ends with subtype success, but is_error and the reason in result
+  // (recorded from Claude Code 2.1.333 at the usage limit).
+  const apiRejected = {
+    subtype: 'success',
+    is_error: true,
+    api_error_status: 429,
+    api_error_type: 'rate_limit_error',
+    api_error: 'usage_limit_reached',
+    result: "You've hit your 5-hour limit · resets 6pm (Europe/London)",
+  };
+
+  it('fails a rejected API call with the reason claude gave (#52)', async () => {
+    const events = withResult(sample, apiRejected);
+    const out = await collect(runner(fakeClaude({ events })).runner.start(spec, input).events);
+    expect(out.at(-1)).toEqual({
+      type: 'status',
+      status: 'error',
+      error:
+        "claude finished with an error: You've hit your 5-hour limit · resets 6pm (Europe/London)",
+    });
+  });
+
+  it('names a non-success subtype even when result gives a reason (#52)', async () => {
+    const events = withResult(sample, {
+      subtype: 'error_max_turns',
+      is_error: true,
+      result: 'Reached max turns',
+    });
+    const out = await collect(runner(fakeClaude({ events })).runner.start(spec, input).events);
+    expect(out.at(-1)).toEqual({
+      type: 'status',
+      status: 'error',
+      error: 'claude finished with error_max_turns: Reached max turns',
+    });
+  });
+
+  it.each([null, '', '  ', 42])(
+    'fails an is_error result with no usable reason (%j) without saying success (#52)',
+    async (result) => {
+      const events = withResult(sample, { ...apiRejected, result });
+      const out = await collect(runner(fakeClaude({ events })).runner.start(spec, input).events);
+      expect(out.at(-1)).toEqual({
+        type: 'status',
+        status: 'error',
+        error: 'claude finished with an error',
+      });
+    },
+  );
+
   it('reports a crash (exit without a result) with the stderr tail, without parsing stderr', async () => {
     const events = sample.filter((e) => e['type'] !== 'result');
     const spawn = fakeClaude({
