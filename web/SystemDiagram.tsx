@@ -88,7 +88,13 @@ export function SystemDiagram({
   const progress = mapProgress(run, diagram, words.touch);
   return (
     <section aria-label="System diagram" className="canvas diagram">
-      <DiagramBar sessionId={sessionId} run={run} diagram={diagram} userLayout={userLayout} />
+      <DiagramBar
+        sessionId={sessionId}
+        run={run}
+        diagram={diagram}
+        drawn={progress === null}
+        userLayout={userLayout}
+      />
       <div className="diagram-body">
         {/* No progress to show: there is a graph with nodes to draw. */}
         {progress ??
@@ -266,11 +272,13 @@ function DiagramBar({
   sessionId,
   run,
   diagram,
+  drawn,
   userLayout,
 }: {
   sessionId: number;
   run: CartographerRun;
   diagram: StoredDiagram | null;
+  drawn: boolean; // a map is on the canvas
   userLayout: UserLayout;
 }): JSX.Element {
   const stale = staleMap(run, diagram);
@@ -283,13 +291,17 @@ function DiagramBar({
         </div>
       )}
       <div className="diagram-actions">
-        {diagram?.graph && userLayout.moved && (
+        {drawn && (
           <button
             type="button"
             className="btn-subtle"
-            disabled={userLayout.resetting}
+            disabled={!userLayout.moved || userLayout.resetting}
             onClick={() => void userLayout.reset()}
-            title="Forget the boxes you moved and lay the map out again"
+            title={
+              userLayout.moved
+                ? 'Forget the boxes you moved and lay the map out again'
+                : 'Drag boxes to rearrange the map. This puts them back.'
+            }
           >
             {userLayout.resetting && <Spinner />} Reset layout
           </button>

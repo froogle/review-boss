@@ -511,18 +511,68 @@ describe('SystemDiagram', () => {
       expect(laneLabels()).toEqual(['UI', 'Controllers', 'External']);
     });
 
-    it('offers Reset layout only when nodes were moved, and clears the saved layout', async () => {
+    const resetLayout = () => screen.getByRole('button', { name: /Reset layout/ });
+    const nothingMoved = 'Drag boxes to rearrange the map. This puts them back.';
+
+    it('shows Reset layout disabled, saying what it does, before any box was moved (#65)', async () => {
+      serve(layered);
+      render(<SystemDiagram sessionId={1} />);
+      events().emit('runs', [run({ status: 'done', verdict: 'clean' })]);
+      await screen.findByText('FDN show', {}, { timeout: 5000 });
+      expect(resetLayout()).toHaveProperty('disabled', true);
+      expect(resetLayout()).toHaveProperty('title', nothingMoved);
+    });
+
+    it('enables Reset layout once nodes were moved, and pressing it clears the saved layout', async () => {
       serve(layered, { positions: { 'fdn-calc': { x: 900, y: 300 } }, layers: {}, groups: {} });
       render(<SystemDiagram sessionId={1} />);
       events().emit('runs', [run({ status: 'done', verdict: 'clean' })]);
       await screen.findByText('FDN show', {}, { timeout: 5000 });
-      fireEvent.click(screen.getByRole('button', { name: /Reset layout/ }));
+      expect(resetLayout()).toHaveProperty('disabled', false);
+      expect(resetLayout()).toHaveProperty(
+        'title',
+        'Forget the boxes you moved and lay the map out again',
+      );
+      fireEvent.click(resetLayout());
       expect(fetchMock).toHaveBeenCalledWith(
         '/api/sessions/1/diagram/layout',
         expect.objectContaining({ method: 'DELETE' }),
       );
-      await vi.waitFor(() =>
-        expect(screen.queryByRole('button', { name: /Reset layout/ })).toBeNull(),
+      await vi.waitFor(() => expect(resetLayout()).toHaveProperty('title', nothingMoved));
+      expect(resetLayout()).toHaveProperty('disabled', true);
+    });
+
+    it('offers no Reset layout without a map: none drawn yet, or nothing to map (#65)', async () => {
+      serve({ nodes: [], edges: [] });
+      render(<SystemDiagram sessionId={1} />);
+      events().emit('runs', [run({ status: 'working' })]);
+      expect(screen.queryByRole('button', { name: /Reset layout/ })).toBeNull();
+      events().emit('run', run({ status: 'done', verdict: 'clean' }));
+      await screen.findByText('Nothing to map', {}, { timeout: 5000 });
+      expect(screen.queryByRole('button', { name: /Reset layout/ })).toBeNull();
+    });
+
+    it('offers no Reset layout while the Cartographer re-runs and no map is drawn (#65)', async () => {
+      serve(layered);
+      render(<SystemDiagram sessionId={1} />);
+      events().emit('runs', [run({ status: 'done', verdict: 'clean' })]);
+      await screen.findByText('FDN show', {}, { timeout: 5000 });
+      events().emit('run', run({ status: 'working' }));
+      expect(screen.queryByText('FDN show')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Reset layout/ })).toBeNull();
+    });
+
+    it('keeps Reset layout disabled, saying what it forgets, while a reset runs (#65)', async () => {
+      serve(layered, { positions: { 'fdn-calc': { x: 900, y: 300 } }, layers: {}, groups: {} });
+      render(<SystemDiagram sessionId={1} />);
+      events().emit('runs', [run({ status: 'done', verdict: 'clean' })]);
+      await screen.findByText('FDN show', {}, { timeout: 5000 });
+      fetchMock.mockImplementation(() => new Promise<Response>(() => {}));
+      fireEvent.click(resetLayout());
+      await vi.waitFor(() => expect(resetLayout()).toHaveProperty('disabled', true));
+      expect(resetLayout()).toHaveProperty(
+        'title',
+        'Forget the boxes you moved and lay the map out again',
       );
     });
 
