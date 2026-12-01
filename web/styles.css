@@ -447,32 +447,117 @@ ul.card-grid > li.session-card > button.session-card-close:hover:not(:disabled) 
   color: var(--status-blocker);
 }
 
-/* PR list filters (#37, web/PrPicker.tsx): toggle chips, two segmented pairs, search, Clear all */
+/* Repo screen (#28, web/RepoStart.tsx): "Open a PR" / "Review my changes" tabs over one panel */
+.mode-tabs {
+  display: flex;
+  gap: var(--sp-1);
+  margin-top: var(--sp-4);
+}
+.mode-tab {
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.mode-tab[aria-selected="false"]:hover {
+  color: var(--text);
+  border-color: transparent;
+}
+.mode-tab[aria-selected="true"] {
+  position: relative;
+  z-index: 1;
+  margin-bottom: -1px;
+  color: var(--text-strong);
+  font-weight: 600;
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.mode-panel {
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) var(--radius-lg);
+}
+.mode-panel > h2,
+.mode-panel-head > h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-strong);
+}
+.mode-panel > h2 {
+  margin-bottom: var(--sp-3);
+}
+/* The PR panel's header row: heading left, the pasted-PR form right. */
+.mode-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-4);
+}
+.mode-panel-head > form {
+  margin: 0;
+}
+
+/* PR list filters (#37, #28, web/PrFilters.tsx): a raised "Filter" strip of toggle chips, two
+   chip pairs (at most one pressed), search and a subtle Clear all */
 .pr-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  margin: var(--sp-3) 0 var(--sp-2);
+  margin: var(--sp-3) 0;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--shadow) 25%, transparent);
 }
-.pr-filters > button {
-  padding: 0 var(--sp-2);
+.pr-filters-label {
+  margin-right: var(--sp-1);
   font-size: var(--fs-xs);
-  border-radius: var(--radius-sm);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
-.pr-filters > button.chip {
-  border-radius: 999px;
+.pr-filters button {
+  font-size: var(--fs-xs);
+}
+.pr-filters button.chip {
   padding: 0 var(--sp-3);
+  border-radius: 999px;
 }
-.pr-filters > button[aria-pressed="true"] {
+.pr-filters button.chip[aria-pressed="true"] {
   background: var(--accent-bg);
   border-color: var(--accent);
   color: var(--text-strong);
+}
+.chip-pair {
+  display: inline-flex;
+}
+.chip-pair > button.chip:first-child {
+  border-radius: 999px 0 0 999px;
+}
+.chip-pair > button.chip:last-child {
+  margin-left: -1px;
+  border-radius: 0 999px 999px 0;
+}
+.chip-pair > button.chip[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
 }
 .pr-filters > input[type="search"] {
   width: 22em;
   max-width: 100%;
   font-size: var(--fs-sm);
+}
+.pr-filters > .btn-subtle {
+  margin-left: auto;
+  padding: 0 var(--sp-2);
 }
 .pr-count {
   margin: 0 0 var(--sp-2);

@@ -38,7 +38,10 @@ export function PrPicker({
 
   return (
     <>
-      <PastedPr busy={busy} onOpen={(pr) => void creation.start(repo.path, pr)} />
+      <div className="mode-panel-head">
+        <h2>Open a pull request</h2>
+        <PastedPr busy={busy} onOpen={(pr) => void creation.start(repo.path, pr)} />
+      </div>
       <CreationProgress creation={creation} />
       <PrFilterBar prFilters={prFilters} />
       <PrList

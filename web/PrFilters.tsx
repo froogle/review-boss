@@ -110,7 +110,8 @@ export function usePrFilters(repoPath: string): PrFilterState {
   return { filters, update, text, setText, clearAll, url, filtered };
 }
 
-// The filter chips, the draft and reviewed switches, the search box and Clear all.
+// The Filter strip (#28): the filter chips, the draft and reviewed chip pairs, the search box and
+// Clear all.
 export function PrFilterBar({
   prFilters: { filters, update, text, setText, clearAll, filtered },
 }: {
@@ -118,6 +119,9 @@ export function PrFilterBar({
 }): JSX.Element {
   return (
     <div role="group" aria-label="Filter PRs" className="pr-filters">
+      <span className="pr-filters-label" aria-hidden="true">
+        Filter
+      </span>
       {CHIPS.map(([key, label]) => (
         <button
           key={key}
@@ -142,14 +146,14 @@ export function PrFilterBar({
         value={text}
         onChange={(e) => setText(e.target.value)}
       />
-      <button disabled={!filtered && !text} onClick={clearAll}>
+      <button className="btn-subtle" disabled={!filtered && !text} onClick={clearAll}>
         Clear all
       </button>
     </div>
   );
 }
 
-// A segmented switch where pressing the pressed option clears it.
+// A pair of chips where at most one is pressed; pressing the pressed one clears it.
 function OneOrNone<V extends string>({
   options,
   value,
@@ -160,10 +164,11 @@ function OneOrNone<V extends string>({
   onChange: (value: V | undefined) => void;
 }) {
   return (
-    <span className="segmented">
+    <span className="chip-pair">
       {options.map(([option, label]) => (
         <button
           key={option}
+          className="chip"
           aria-pressed={value === option}
           onClick={() => onChange(value === option ? undefined : option)}
         >
