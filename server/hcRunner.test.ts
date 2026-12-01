@@ -237,7 +237,7 @@ describe('hc backend in the app', () => {
   it('explains a selection through an hc terminal too (#25)', async () => {
     const { app, hc, session } = await open((run) => {
       run.status('working');
-      run.writeFindings({ explanation: 'Exports `x`.' });
+      run.writeFindings({ explanation: 'Exports `x`.', symbols: [] });
       run.status('done');
     });
     const res = await app.inject({
@@ -252,7 +252,7 @@ describe('hc backend in the app', () => {
     expect(events).toEqual([
       { step: 'waiting' },
       { step: 'working' },
-      { explanation: 'Exports `x`.', cached: false },
+      { explanation: 'Exports `x`.', symbols: [], cached: false },
     ]);
     const call = hcRunCall(hc);
     expect(call).toEqual(expect.arrayContaining(['--label', 'pr=7']));

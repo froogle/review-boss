@@ -113,6 +113,7 @@ export interface MarkdownJump {
   jumpTo: (file: string, line: number) => void;
   isShowing?: (file: string, line: number) => boolean; // clicked again, the link closes the code
   close?: () => void;
+  resolve?: (text: string) => { file: string; line: number } | undefined; // inline code that isn't path:line
 }
 
 function InlineCode({
@@ -125,9 +126,13 @@ function InlineCode({
   jump?: MarkdownJump | undefined;
 }) {
   const code = <code className={className}>{breakable(text)}</code>;
-  const [, file, lineText] = PATH_LINE.exec(text) ?? [];
-  if (file === undefined || lineText === undefined || !jump?.canJump(file)) return code;
-  const line = Number(lineText);
+  const [, path, lineText] = PATH_LINE.exec(text) ?? [];
+  const target =
+    path === undefined || lineText === undefined
+      ? jump?.resolve?.(text)
+      : { file: path, line: Number(lineText) };
+  if (target === undefined || !jump?.canJump(target.file)) return code;
+  const { file, line } = target;
   const open = jump.isShowing?.(file, line) ?? false;
   return (
     <button

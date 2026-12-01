@@ -2,18 +2,36 @@ import { type JSX, useEffect, useMemo, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { AgentProgress } from './AgentProgress';
-import { type AgentStep, type LineRange, streamReply } from './api';
+import {
+  type AgentStep,
+  type ExplainAnswer,
+  type ExplainSymbol,
+  type LineRange,
+  streamReply,
+} from './api';
 import { languageOf, Markdown, type MarkdownJump } from './Markdown';
 
 // "Explain this code" (#25): asks the server to explain the selected head lines and shows the
 // progress, then the Markdown answer. Unmounting (the user dismissed it) aborts the request,
 // which cancels the agent on the server. With `jump`, the answer's `path:line` references follow
 // to the code (#67) and close the popover; there is no "click again to close the code" here.
+// So do inline code spans naming one of the answer's explain symbols (#69).
 
 export const where = (path: string, r: LineRange): string => {
   const lines = r.line === r.endLine ? String(r.line) : `${r.line}-${r.endLine}`;
   return `${path}:${lines}`;
 };
+
+// D5: a span and a symbol name match ignoring one trailing `()` on either; the first listed wins.
+const bare = (name: string) => (name.endsWith('()') ? name.slice(0, -2) : name);
+function symbolResolver(symbols: ExplainSymbol[]) {
+  const byName = new Map<string, ExplainSymbol>();
+  for (const s of symbols) if (!byName.has(bare(s.name))) byName.set(bare(s.name), s);
+  return (text: string) => {
+    const s = byName.get(bare(text));
+    return s && { file: s.path, line: s.line };
+  };
+}
 
 export function ExplainPanel({
   sessionId,
@@ -30,7 +48,7 @@ export function ExplainPanel({
 }): JSX.Element {
   type State =
     | { kind: 'loading'; step: 'starting' | AgentStep; startedAt: number }
-    | { kind: 'done'; explanation: string }
+    | ({ kind: 'done' } & ExplainAnswer)
     | { kind: 'error'; message: string };
   const [state, setState] = useState<State>({
     kind: 'loading',
@@ -43,7 +61,7 @@ export function ExplainPanel({
   useEffect(() => {
     const abort = new AbortController();
     setState({ kind: 'loading', step: 'starting', startedAt: Date.now() });
-    streamReply<{ explanation: string }>(
+    streamReply<ExplainAnswer>(
       `/api/sessions/${sessionId}/explain`,
       { path, line, endLine },
       'explanation',
@@ -52,7 +70,7 @@ export function ExplainPanel({
         onStep: (step) => setState((prev) => (prev.kind === 'loading' ? { ...prev, step } : prev)),
       },
     ).then(
-      ({ explanation }) => setState({ kind: 'done', explanation }),
+      ({ explanation, symbols }) => setState({ kind: 'done', explanation, symbols }),
       (e: unknown) => {
         if (!abort.signal.aborted) setState({ kind: 'error', message: errorMessage(e) });
       },
@@ -60,6 +78,7 @@ export function ExplainPanel({
     return () => abort.abort();
   }, [sessionId, path, line, endLine, attempt]);
 
+  const symbols = state.kind === 'done' ? state.symbols : undefined;
   const follow = useMemo(
     () =>
       jump && {
@@ -68,8 +87,9 @@ export function ExplainPanel({
           jump.jumpTo(file, to);
           onClose();
         },
+        ...(symbols && { resolve: symbolResolver(symbols) }),
       },
-    [jump, onClose],
+    [jump, onClose, symbols],
   );
 
   const label = where(path, range);

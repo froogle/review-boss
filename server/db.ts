@@ -321,6 +321,8 @@ const migrations: string[] = [
      created_at TEXT NOT NULL,
      UNIQUE (session_id, node_id, seq)
    )`,
+  // #69: explain symbols (JSON array) of a cached explanation; NULL = cached before #69, a cache miss.
+  `ALTER TABLE explanations ADD COLUMN symbols TEXT`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

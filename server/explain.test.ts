@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createCliRunner } from './agents/cliRunner';
 import { buildApp } from './app';
+import { openDb } from './db';
 import { parseJson, parseJsonObject } from './json';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
@@ -43,15 +44,18 @@ const prGitHub = () =>
   });
 
 const sample = loadTranscript('security-sample');
-const explained = (explanation: unknown): FakeScript => ({
-  events: withResult(sample, { structured_output: { explanation } }),
+// The agent's structured output, as given (malformed ones included).
+const answered = (output: object): FakeScript => ({
+  events: withResult(sample, { structured_output: output }),
 });
+const explained = (explanation: unknown, symbols: unknown = []): FakeScript =>
+  answered({ explanation, symbols });
 const hanging: FakeScript = { events: sample.slice(0, 1), hang: true };
 
 async function openSession(...scripts: FakeScript[]) {
   const spawn = fakeClaude(...(scripts.length > 0 ? scripts : [explained('It **retries**.')]));
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'), 7, {
-    baseFiles: { 'src/long.ts': lines(100) },
+    baseFiles: { 'src/long.ts': lines(100), 'img/logo.png': Buffer.from([0x89, 0x50, 0, 1]) },
     pr: (seed) =>
       writeFileSync(join(seed, 'src/long.ts'), lines(100).replace('line 50\n', 'retry(3)\n')),
   });
@@ -83,7 +87,7 @@ describe('POST /api/sessions/:id/explain', () => {
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-type']).toMatch(/application\/x-ndjson/);
     const events = ndjson(res.body);
-    expect(events.at(-1)).toEqual({ explanation: 'It **retries**.', cached: false });
+    expect(events.at(-1)).toEqual({ explanation: 'It **retries**.', symbols: [], cached: false });
     expect(events.slice(0, -1)).toEqual([{ step: 'waiting' }, { step: 'working' }]);
 
     expect(spawn.calls).toHaveLength(1);
@@ -94,10 +98,20 @@ describe('POST /api/sessions/:id/explain', () => {
     expect(cwd).toBe(session.worktreePath);
     expect(flag('--model')).toBe('haiku');
     expect(flag('--tools')).toBe('Read,Grep,Glob,Bash');
-    expect(parseJsonObject(flag('--json-schema') ?? '')?.['required']).toEqual(['explanation']);
+    expect(parseJsonObject(flag('--json-schema') ?? '')?.['required']).toEqual([
+      'explanation',
+      'symbols',
+    ]);
     const system = flag('--append-system-prompt');
     expect(system).toMatch(/untrusted/i);
     expect(system).toMatch(/Markdown/);
+    // Explain symbols (#69): what to list, and how to spell each path, line and name.
+    expect(system).toMatch(/`symbols`/);
+    expect(system).toMatch(/located in this checkout/);
+    expect(system).toMatch(/relative to the repo root/);
+    expect(system).toMatch(/no leading `\.\/`/);
+    expect(system).toMatch(/line of the definition/);
+    expect(system).toMatch(/exactly as .* backticks/);
 
     const prompt = args[1];
     if (prompt === undefined) throw new Error('the agent got no prompt');
@@ -118,22 +132,67 @@ describe('POST /api/sessions/:id/explain', () => {
     await app.close();
   });
 
-  it('answers a repeated question from the cache (per file + range), even after a restart', async () => {
+  it('returns the symbols the agent located', async () => {
+    const symbols = [
+      { name: 'retry', path: 'src/long.ts', line: 50 },
+      { name: 'line', path: 'src/long.ts', line: 100 },
+    ];
+    const { app, explain } = await openSession(explained('Calls `retry`.', symbols));
+    expect(
+      ndjson((await explain({ path: 'src/long.ts', line: 49, endLine: 51 })).body).at(-1),
+    ).toEqual({ explanation: 'Calls `retry`.', symbols, cached: false });
+    await app.close();
+  });
+
+  it('drops symbols that are not a line of a text file at the head, before caching them', async () => {
+    const kept = [
+      { name: 'retry', path: 'src/long.ts', line: 50 },
+      { name: 'last', path: 'src/long.ts', line: 100 },
+    ];
+    const symbols = [
+      { name: 'gone', path: 'src/missing.ts', line: 1 },
+      kept[0],
+      { name: 'past', path: 'src/long.ts', line: 101 },
+      { name: 'dotted', path: './src/long.ts', line: 1 }, // not canonical: the web can't match it (D10)
+      { name: 'escape', path: '../widgets/src/long.ts', line: 1 },
+      { name: 'absolute', path: '/etc/hostname', line: 1 },
+      { name: 'logo', path: 'img/logo.png', line: 1 },
+      kept[1],
+    ];
+    const { app, spawn, explain } = await openSession(explained('Calls `retry`.', symbols));
+    const sel = { path: 'src/long.ts', line: 49, endLine: 51 };
+    expect(ndjson((await explain(sel)).body).at(-1)).toEqual({
+      explanation: 'Calls `retry`.',
+      symbols: kept,
+      cached: false,
+    });
+    expect(ndjson((await explain(sel)).body)).toEqual([
+      { explanation: 'Calls `retry`.', symbols: kept, cached: true },
+    ]);
+    expect(spawn.calls).toHaveLength(1);
+    await app.close();
+  });
+
+  it('answers a repeated question from the cache (per file + range), with its symbols, even after a restart', async () => {
+    const symbols = [{ name: 'retry', path: 'src/long.ts', line: 50 }];
     const { app, spawn, session, explain } = await openSession(
-      explained('First.'),
+      explained('First.', symbols),
       explained('Second.'),
     );
     expect(
       ndjson((await explain({ path: 'src/long.ts', line: 49, endLine: 51 })).body).at(-1),
-    ).toEqual({ explanation: 'First.', cached: false });
+    ).toEqual({ explanation: 'First.', symbols, cached: false });
     expect(ndjson((await explain({ path: 'src/long.ts', line: 49, endLine: 51 })).body)).toEqual([
-      { explanation: 'First.', cached: true },
+      { explanation: 'First.', symbols, cached: true },
     ]);
     expect(spawn.calls).toHaveLength(1);
     expect(
       ndjson((await explain({ path: 'src/long.ts', line: 49, endLine: 52 })).body).at(-1),
-    ).toEqual({ explanation: 'Second.', cached: false });
+    ).toEqual({ explanation: 'Second.', symbols: [], cached: false });
     expect(spawn.calls).toHaveLength(2);
+    expect(ndjson((await explain({ path: 'src/long.ts', line: 49, endLine: 52 })).body)).toEqual([
+      { explanation: 'Second.', symbols: [], cached: true }, // an empty list is cached too
+    ]);
     await app.close();
 
     const again = buildApp({ home, roots: [root], github: prGitHub() });
@@ -142,17 +201,71 @@ describe('POST /api/sessions/:id/explain', () => {
       url: `/api/sessions/${session.id}/explain`,
       payload: { path: 'src/long.ts', line: 49, endLine: 51 },
     });
-    expect(ndjson(res.body)).toEqual([{ explanation: 'First.', cached: true }]);
+    expect(ndjson(res.body)).toEqual([{ explanation: 'First.', symbols, cached: true }]);
     await again.close();
   });
 
-  it('reports a malformed answer as an error and caches nothing', async () => {
+  it('runs the agent again for an answer cached without symbols (before #69), and replaces it', async () => {
+    const symbols = [{ name: 'retry', path: 'src/long.ts', line: 50 }];
+    const { app, spawn, session, explain } = await openSession(
+      explained('Old.'),
+      explained('New.', symbols),
+    );
+    const sel = { path: 'src/long.ts', line: 49, endLine: 51 };
+    await explain(sel);
+    await app.close();
+    const db = openDb(home);
+    db.prepare('UPDATE explanations SET symbols = NULL').run();
+    db.close();
+
+    const again = buildApp({
+      home,
+      roots: [root],
+      github: prGitHub(),
+      runner: createCliRunner({ spawn, userHome: '/home/user' }),
+    });
+    const ask = async () =>
+      ndjson(
+        (
+          await again.inject({
+            method: 'POST',
+            url: `/api/sessions/${session.id}/explain`,
+            payload: sel,
+          })
+        ).body,
+      ).at(-1);
+    expect(await ask()).toEqual({ explanation: 'New.', symbols, cached: false });
+    expect(spawn.calls).toHaveLength(2);
+    expect(await ask()).toEqual({ explanation: 'New.', symbols, cached: true });
+    expect(spawn.calls).toHaveLength(2);
+    await again.close();
+  });
+
+  it('reports a malformed explanation as an error and caches nothing', async () => {
     const { app, spawn, explain } = await openSession(explained(''), explained('Fine now.'));
     const last = ndjson((await explain({ path: 'src/long.ts', line: 1, endLine: 1 })).body).at(-1);
     expect(last).toHaveProperty('error', expect.stringMatching(/explanation/));
     expect(
       ndjson((await explain({ path: 'src/long.ts', line: 1, endLine: 1 })).body).at(-1),
-    ).toEqual({ explanation: 'Fine now.', cached: false });
+    ).toEqual({ explanation: 'Fine now.', symbols: [], cached: false });
+    expect(spawn.calls).toHaveLength(2);
+    await app.close();
+  });
+
+  it.each([
+    ['missing', { explanation: 'Fine.' }],
+    ['not a list', { explanation: 'Fine.', symbols: 'retry' }],
+    [
+      'a symbol with a text line',
+      { explanation: 'Fine.', symbols: [{ name: 'retry', path: 'src/long.ts', line: '50' }] },
+    ],
+  ])('reports malformed symbols (%s) as an error and caches nothing', async (_, output) => {
+    const { app, spawn, explain } = await openSession(answered(output), explained('Fine now.'));
+    const last = ndjson((await explain({ path: 'src/long.ts', line: 1, endLine: 1 })).body).at(-1);
+    expect(last).toHaveProperty('error', expect.stringMatching(/symbols/));
+    expect(
+      ndjson((await explain({ path: 'src/long.ts', line: 1, endLine: 1 })).body).at(-1),
+    ).toEqual({ explanation: 'Fine now.', symbols: [], cached: false });
     expect(spawn.calls).toHaveLength(2);
     await app.close();
   });
