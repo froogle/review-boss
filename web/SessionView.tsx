@@ -7,6 +7,7 @@ import {
   getJson,
   postJson,
   type ReviewThread,
+  type ReviewThreadList,
   type Session,
 } from './api';
 import { useChatTurns } from './chatTurns';
@@ -54,7 +55,8 @@ function SessionLayout({ session: initial, onClosed, onSession, settings }: Sess
     setSession(s);
     onSession?.(s);
   });
-  const { files, filesError, threads } = useChangedFiles(session);
+  const { files, filesError, threadList } = useChangedFiles(session);
+  const threads = threadList?.threads ?? NO_THREADS;
   const drafts = useDrafts(session.id);
   const focus = useReviewFocusState(drafts, files);
   const panels = useSessionPanels(focus.full, focus.full && !!focus.code);
@@ -127,6 +129,7 @@ function SessionLayout({ session: initial, onClosed, onSession, settings }: Sess
                 session={session}
                 drafts={drafts}
                 focus={focus}
+                threads={threadList}
               />
             )}
           </div>
@@ -240,12 +243,14 @@ function useReloadOnNewHead(headSha: string, reloadDrafts: () => void, open: Rev
   }, [headSha, reloadDrafts, open]);
 }
 
-// The session's changed files and, for a PR, its GitHub review threads; reloaded when the head
-// moves.
+const NO_THREADS: ReviewThread[] = [];
+
+// The session's changed files and, for a PR, its GitHub review threads (null until loaded, or if
+// they can't be); reloaded when the head moves.
 function useChangedFiles(session: Session) {
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
-  const [threads, setThreads] = useState<ReviewThread[]>([]);
+  const [threadList, setThreadList] = useState<ReviewThreadList | null>(null);
   useEffect(() => {
     setFilesError(null);
     getJson<ChangedFile[]>(`/api/sessions/${session.id}/files`).then(setFiles, (e: unknown) => {
@@ -255,9 +260,10 @@ function useChangedFiles(session: Session) {
     if (session.kind !== 'local')
       // no PR, so no GitHub review threads (#36)
       // The threads are extra context: without them the review shows none.
-      getJson<ReviewThread[]>(`/api/sessions/${session.id}/review-threads`).then(setThreads, () =>
-        setThreads([]),
+      getJson<ReviewThreadList>(`/api/sessions/${session.id}/review-threads`).then(
+        setThreadList,
+        () => setThreadList(null),
       );
   }, [session.id, session.headSha, session.kind]);
-  return { files, filesError, threads };
+  return { files, filesError, threadList };
 }

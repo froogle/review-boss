@@ -130,7 +130,8 @@ const threads = [
 function stubApi() {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === '/api/sessions/1/files') return Response.json(files);
-    if (url === '/api/sessions/1/review-threads') return Response.json(threads);
+    if (url === '/api/sessions/1/review-threads')
+      return Response.json({ threads, toAnswer: [], error: null });
     const m = /^\/api\/sessions\/1\/diff\?path=(.*)$/.exec(url);
     if (m) return Response.json(diffs[decodeURIComponent(m[1] ?? '')]);
     return new Response('not found', { status: 404 });

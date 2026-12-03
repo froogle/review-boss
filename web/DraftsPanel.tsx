@@ -1,26 +1,30 @@
 import type { JSX, RefObject } from 'react';
 
-import type { Session } from './api';
+import type { ReviewThreadList, Session } from './api';
 import type { DraftsApi } from './draftQueue';
 import { draftCardIn, DraftQueue } from './Drafts';
+import { DraftsTabs, hasFollowUpsTab } from './FollowUpsTab';
 import { ExportReview } from './LocalSession';
 import { PostReview } from './PostReview';
 import type { ReviewFocus } from './reviewFocus';
 import { repoName } from './SessionHeader';
 import { keyIsTaken } from './sessionPanels';
 
-// The session's right panel: the draft queue, with posting (or, for a local session, the
-// export) in its footer.
+// The session's right panel: the draft queue (split into Drafts and Follow-ups tabs when the PR
+// has threads to answer, #80), with posting (or, for a local session, the export) in its footer.
+// `threads`: the PR's review threads, null for a local session or until they load.
 export function DraftsPanel({
   panelRef,
   session,
   drafts,
   focus,
+  threads,
 }: {
   panelRef: RefObject<HTMLElement | null>;
   session: Session;
   drafts: DraftsApi;
   focus: ReviewFocus;
+  threads: ReviewThreadList | null;
 }): JSX.Element {
   // With focus in the drafts panel (not typing): j / k next / previous draft, a / d accept /
   // discard the current one (through its own buttons, so the spinner and errors show) (#41).
@@ -46,7 +50,11 @@ export function DraftsPanel({
   return (
     <aside ref={panelRef} className="session-drafts" aria-label="Drafts" onKeyDown={onDraftsKey}>
       <div className="session-drafts-body">
-        <DraftQueue drafts={drafts} />
+        {hasFollowUpsTab(threads) ? (
+          <DraftsTabs drafts={drafts} list={threads} />
+        ) : (
+          <DraftQueue drafts={drafts} />
+        )}
       </div>
       <footer className="session-drafts-footer">
         {session.kind === 'local' ? (

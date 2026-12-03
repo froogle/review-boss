@@ -47,8 +47,15 @@ export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefin
 
 // Undecided suggestions first (blockers first), then your own drafts; decided suggestions are
 // folded away under "Decided (N)" (#41), and drafts already posted under "Posted (N)" (#20). The current draft (spec §9 selection sync) is
-// highlighted and scrolled into view whenever it changes.
-export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
+// highlighted and scrolled into view whenever it changes. `followUps`: the follow-ups its own
+// section shows (default all; the Drafts tab leaves out those listed on the Follow-ups tab, #80).
+export function DraftQueue({
+  drafts,
+  followUps = drafts.followUps,
+}: {
+  drafts: DraftsApi;
+  followUps?: Draft[];
+}): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
   const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
@@ -96,12 +103,12 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         {undecided.map(card)}
         {yours.map(card)}
       </ul>
-      {drafts.followUps.length > 0 && (
+      {followUps.length > 0 && (
         // Replies to pushback on your GitHub threads (#23): not on a diff line; posted as replies (#24).
-        <section aria-label={`Follow-ups (${drafts.followUps.length})`} className="stack">
-          <h3>Follow-ups ({drafts.followUps.length})</h3>
+        <section aria-label={`Follow-ups (${followUps.length})`} className="stack">
+          <h3>Follow-ups ({followUps.length})</h3>
           <ul aria-label="Follow-ups" className="rows review-cards">
-            {drafts.followUps.map((d) => (
+            {followUps.map((d) => (
               <FollowUpCard key={d.id} draft={d} drafts={drafts} />
             ))}
           </ul>
@@ -149,8 +156,16 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
 
 // A follow-up (#23): your reply to pushback on one of your GitHub threads, shown with the thread
 // (the reply it answers marked) and a link to it on GitHub. A comment on a whole file has no line.
-function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi }): JSX.Element {
-  const t = d.thread;
+// `inThread`: shown under its thread (#80), which already gives the place, link and comments.
+export function FollowUpCard({
+  draft: d,
+  drafts,
+  inThread = false,
+}: {
+  draft: Draft;
+  drafts: DraftsApi;
+  inThread?: boolean;
+}): JSX.Element {
   return (
     <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
       <ReviewCardHead
@@ -158,19 +173,27 @@ function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi })
         title={splitTitle(d.body).title}
         state={d.state}
       />
-      <div className="review-card-meta">
-        <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
-        <span className="muted">{d.agentName ?? 'agent'}</span>
-        {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
-        {t && !t.missing && (
-          <a href={t.url} target="_blank" rel="noopener noreferrer">
-            View thread on GitHub
-          </a>
-        )}
-      </div>
-      <FollowUpThreadComments thread={t} />
+      {!inThread && <FollowUpMeta draft={d} />}
+      {!inThread && <FollowUpThreadComments thread={d.thread} />}
       <DraftControls draft={d} drafts={drafts} />
     </li>
+  );
+}
+
+// Where a follow-up goes, who wrote it, and its thread on GitHub.
+function FollowUpMeta({ draft: d }: { draft: Draft }) {
+  const t = d.thread;
+  return (
+    <div className="review-card-meta">
+      <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
+      <span className="muted">{d.agentName ?? 'agent'}</span>
+      {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
+      {t && !t.missing && (
+        <a href={t.url} target="_blank" rel="noopener noreferrer">
+          View thread on GitHub
+        </a>
+      )}
+    </div>
   );
 }
 

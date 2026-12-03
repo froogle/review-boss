@@ -13,8 +13,8 @@ import { findRepo } from '../github';
 import { EMPTY_CONFIG, largePrOptions } from '../review/config';
 import { getDiffSize } from '../review/largePr';
 import { reviewPlan } from '../review/plan';
+import { reviewThreadList } from '../review/pushback';
 import { runLabel } from '../review/runNames';
-import { syncReviewThreads } from '../reviewThreads';
 import type { Session } from '../session';
 import { getSession } from '../sessions';
 import {
@@ -111,7 +111,8 @@ export function registerCodeRoutes(app: FastifyInstance, ctx: RouteContext): voi
       );
     },
   );
-  // Refetches the PR's existing review threads from GitHub, stores and returns them (spec §8).
+  // Refetches the PR's existing review threads from GitHub, stores and returns them (spec §8), with
+  // the threads to answer (#80).
   app.get<{ Params: { id: number } }>(
     '/api/sessions/:id/review-threads',
     { schema: idParam, preHandler: pr },
@@ -119,7 +120,7 @@ export function registerCodeRoutes(app: FastifyInstance, ctx: RouteContext): voi
       const session = await getSession(db, req.params.id);
       const repo = session && findRepo(db, session.repo);
       if (!session || !repo) return reply.code(404).send({ error: 'No such session' });
-      return syncReviewThreads({ db, github }, repo, session);
+      return reviewThreadList({ db, github }, repo, session);
     },
   );
 

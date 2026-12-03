@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app';
 import { openDb } from './db';
 import type { GhReviewThread } from './github';
-import { getReviewThreads, type ReviewThread } from './reviewThreads';
+import { getReviewThreads, type ReviewThreadList } from './reviewThreads';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
 import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
 
@@ -39,10 +39,12 @@ async function openSession(threads: GhReviewThread[]) {
   return { app, github, id: session.id };
 }
 
+const fetchList = async (app: Awaited<ReturnType<typeof openSession>>['app'], id: number) =>
+  (
+    await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` })
+  ).json<ReviewThreadList>();
 const fetchThreads = async (app: Awaited<ReturnType<typeof openSession>>['app'], id: number) =>
-  (await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` })).json<
-    ReviewThread[]
-  >();
+  (await fetchList(app, id)).threads;
 
 describe('GET /api/sessions/:id/review-threads', () => {
   it('fetches the PR review threads from GitHub, with their comments', async () => {
@@ -63,7 +65,7 @@ describe('GET /api/sessions/:id/review-threads', () => {
     const res = await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual([
+    expect(res.json<ReviewThreadList>().threads).toEqual([
       {
         id: '10',
         nodeId: 'PRRT_a',
@@ -167,6 +169,132 @@ describe('GET /api/sessions/:id/review-threads', () => {
     const res = await app.inject({ method: 'GET', url: '/api/sessions/999/review-threads' });
     expect(res.statusCode).toBe(404);
     await app.close();
+  });
+});
+
+describe('threads to answer (#80), with the review threads', () => {
+  // The viewer is 'me' (FakeGitHub's default).
+  const toAnswer = async (threads: GhReviewThread[]) => {
+    const { app, id } = await openSession(threads);
+    const list = await fetchList(app, id);
+    await app.close();
+    return list;
+  };
+  const ids = (list: ReviewThreadList) => list.toAnswer.map((t) => t.nodeId);
+
+  it('lists your threads, whoever spoke last', async () => {
+    const list = await toAnswer([
+      fakeThread('PRRT_alone', [comment('10', 'me', 'Rename this')]),
+      fakeThread('PRRT_replied', [comment('20', 'me', 'Why?'), comment('21', 'bob', 'Because', 1)]),
+      fakeThread('PRRT_last', [
+        comment('30', 'me', 'Why?'),
+        comment('31', 'bob', 'Because', 1),
+        comment('32', 'me', 'OK', 2),
+      ]),
+      fakeThread('PRRT_theirs', [comment('40', 'bob', 'Note')]),
+    ]);
+    expect(ids(list)).toEqual(['PRRT_alone', 'PRRT_replied', 'PRRT_last']);
+    expect(list.error).toBeNull();
+    expect(list.threads).toHaveLength(4);
+  });
+
+  it("lists others' threads you commented in when someone spoke after your last comment", async () => {
+    const list = await toAnswer([
+      fakeThread('PRRT_turn', [
+        comment('10', 'bob', 'Hmm'),
+        comment('11', 'me', 'Agreed', 1),
+        comment('12', 'carol', 'Disagree', 2),
+      ]),
+      fakeThread('PRRT_author_back', [
+        comment('20', 'bob', 'Hmm'),
+        comment('21', 'me', 'Why?', 1),
+        comment('22', 'me', 'Ping', 2),
+        comment('23', 'bob', 'Done', 3),
+      ]),
+      fakeThread('PRRT_never_spoke', [
+        comment('30', 'bob', 'Hmm'),
+        comment('31', 'carol', 'Yes', 1),
+      ]),
+    ]);
+    expect(ids(list)).toEqual(['PRRT_turn', 'PRRT_author_back']);
+  });
+
+  it("leaves out others' threads where your comment is the newest", async () => {
+    const list = await toAnswer([
+      fakeThread('PRRT_mine_newest', [
+        comment('10', 'bob', 'Hmm'),
+        comment('11', 'carol', 'Yes', 1),
+        comment('12', 'me', 'Fixed', 2),
+      ]),
+    ]);
+    expect(ids(list)).toEqual([]);
+  });
+
+  it('leaves out resolved threads and threads with no node id', async () => {
+    const { app, github, id } = await openSession([
+      fakeThread('PRRT_resolved', [comment('10', 'me', 'x')], { resolved: true }),
+      fakeThread('PRRT_old', [comment('20', 'me', 'y')]),
+    ]);
+    expect((await fetchList(app, id)).toAnswer.map((t) => t.nodeId)).toEqual(['PRRT_old']);
+    // A thread stored before #23 has no node id; only the stored copy can have none.
+    const db = openDb(home);
+    db.prepare('UPDATE review_comments SET thread_node_id = NULL WHERE session_id = ?').run(id);
+    db.close();
+    github.fail.reviewThreads = new Error('GitHub is down');
+    expect((await fetchList(app, id)).toAnswer).toEqual([]);
+    await app.close();
+  });
+
+  it('includes outdated threads, marked outdated', async () => {
+    const list = await toAnswer([
+      fakeThread('PRRT_old', [comment('10', 'me', 'x')], { outdated: true, line: null }),
+    ]);
+    expect(list.toAnswer.map((t) => [t.nodeId, t.outdated])).toEqual([['PRRT_old', true]]);
+  });
+
+  it('uses the last stored threads when the sync fails, with the error', async () => {
+    const { app, github, id } = await openSession([
+      fakeThread('PRRT_a', [comment('10', 'me', 'x')]),
+    ]);
+    await fetchList(app, id);
+    github.threads.set(7, []);
+    github.fail.reviewThreads = new Error('GitHub is down');
+
+    const res = await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` });
+
+    expect(res.statusCode).toBe(200);
+    const list = res.json<ReviewThreadList>();
+    expect(list.threads.map((t) => t.nodeId)).toEqual(['PRRT_a']);
+    expect(list.toAnswer.map((t) => t.nodeId)).toEqual(['PRRT_a']);
+    expect(list.error).toBe('GitHub is down');
+    await app.close();
+  });
+
+  it('returns the threads with none to answer and the error when the viewer fails', async () => {
+    const { app, github, id } = await openSession([
+      fakeThread('PRRT_a', [comment('10', 'me', 'x')]),
+    ]);
+    github.fail.viewer = new Error('gh is not logged in');
+
+    const list = await fetchList(app, id);
+
+    expect(list.threads.map((t) => t.nodeId)).toEqual(['PRRT_a']);
+    expect(list.toAnswer).toEqual([]);
+    expect(list.error).toBe('gh is not logged in');
+    await app.close();
+  });
+
+  it('compares logins ignoring case', async () => {
+    const list = await toAnswer([
+      fakeThread('PRRT_mine', [comment('10', 'Me', 'x')]),
+      fakeThread('PRRT_turn', [
+        comment('20', 'bob', 'Hmm'),
+        comment('21', 'ME', 'Hm', 1),
+        comment('22', 'bob', '?', 2),
+      ]),
+      fakeThread('PRRT_newest', [comment('30', 'bob', 'Hmm'), comment('31', 'mE', 'ok', 1)]),
+    ]);
+    expect(ids(list)).toEqual(['PRRT_mine', 'PRRT_turn']);
   });
 });
 

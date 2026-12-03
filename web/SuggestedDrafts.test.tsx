@@ -172,7 +172,9 @@ function stubApi(initial: Draft[]) {
       Object.assign(d, parseApiJson<Partial<Draft>>(init.body));
       return Response.json(d);
     }
-    return Response.json([], { status: url.endsWith('review-threads') ? 200 : 404 });
+    if (url.endsWith('review-threads'))
+      return Response.json({ threads: [], toAnswer: [], error: null });
+    return Response.json([], { status: 404 });
   });
   vi.stubGlobal('fetch', fetchMock);
   return { fetchMock, api };
