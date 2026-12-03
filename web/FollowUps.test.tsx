@@ -212,9 +212,23 @@ describe('Follow-ups tab (#80)', () => {
     const section = within(drafts).getByRole('region', { name: 'Follow-ups (1)' });
     expect(section.textContent).toContain('Old answer');
     expect(drafts.textContent).not.toContain('Fair point');
-    expect(within(drafts).getByText(/drafts will be posted/).textContent).toBe(
+    expect(screen.getByText(/drafts will be posted/).textContent).toBe(
       '1 of 3 drafts will be posted',
     );
+  });
+
+  it('keeps the publish count and the post footer in view on either tab, outside the tabs', async () => {
+    stubApi([draft({ id: 4, body: 'mine' }), followUp(7, a, 'Fair point')], listOf([a]));
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Follow-ups (1)' }));
+
+    const count = screen.getByText(/drafts will be posted/);
+    expect(count.textContent).toBe('1 of 2 drafts will be posted');
+    expect(screen.getByRole('tabpanel').contains(count)).toBe(false);
+    expect(within(panel()).getByRole('button', { name: /Post review/ })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Drafts (1)' }));
+    expect(screen.getAllByText(/drafts will be posted/)).toHaveLength(1);
   });
 
   it('shows the error on the Follow-ups tab when the threads could not be refreshed', async () => {

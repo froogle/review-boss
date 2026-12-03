@@ -49,20 +49,19 @@ export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefin
 // folded away under "Decided (N)" (#41), and drafts already posted under "Posted (N)" (#20). The current draft (spec §9 selection sync) is
 // highlighted and scrolled into view whenever it changes. `followUps`: the follow-ups its own
 // section shows (default all; the Drafts tab leaves out those listed on the Follow-ups tab, #80).
+// `count`: whether it shows the publish count (the tabs show it above themselves instead, #80).
 export function DraftQueue({
   drafts,
   followUps = drafts.followUps,
+  count = true,
 }: {
   drafts: DraftsApi;
   followUps?: Draft[];
+  count?: boolean;
 }): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
   const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
-  // Follow-ups are posted too (#24), so they count with the drafts.
-  const counted = [...drafts.drafts, ...drafts.followUps];
-  const posting = postableCount(counted);
-  const words = useSessionWords();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (current === null || !panel.current) return;
@@ -87,10 +86,7 @@ export function DraftQueue({
   return (
     <section ref={panel} className="panel">
       <h2>Drafts</h2>
-      <p className="muted">
-        {posting} of {counted.filter((d) => d.state !== 'posted').length} drafts will be{' '}
-        {words.published}
-      </p>
+      {count && <PublishCount drafts={drafts} />}
       {drafts.loadError !== null && (
         <p role="alert">Could not load the drafts: {drafts.loadError}</p>
       )}
@@ -151,6 +147,19 @@ export function DraftQueue({
         </details>
       )}
     </section>
+  );
+}
+
+// How many of the drafts will go out with the next review. Follow-ups are posted too (#24), so
+// they count with the drafts.
+export function PublishCount({ drafts }: { drafts: DraftsApi }): JSX.Element {
+  const counted = [...drafts.drafts, ...drafts.followUps];
+  const words = useSessionWords();
+  return (
+    <p className="muted">
+      {postableCount(counted)} of {counted.filter((d) => d.state !== 'posted').length} drafts will
+      be {words.published}
+    </p>
   );
 }
 

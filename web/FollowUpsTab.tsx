@@ -2,7 +2,7 @@ import { type JSX, useState } from 'react';
 
 import type { Draft, ReviewThread, ReviewThreadList } from './api';
 import { type DraftsApi, where } from './draftQueue';
-import { DraftQueue, FollowUpCard } from './Drafts';
+import { DraftQueue, FollowUpCard, PublishCount } from './Drafts';
 import { FollowUpThreadComments } from './ReviewThreadView';
 
 // Whether the drafts panel splits into Drafts and Follow-ups tabs (#80): on a PR session with
@@ -10,8 +10,9 @@ import { FollowUpThreadComments } from './ReviewThreadView';
 export const hasFollowUpsTab = (list: ReviewThreadList | null): list is ReviewThreadList =>
   list !== null && (list.toAnswer.length > 0 || list.error !== null);
 
-// The drafts panel's two tabs (#80). Drafts is today's queue without the follow-ups whose thread is
-// listed; those show under their thread on the Follow-ups tab.
+// The drafts panel's two tabs (#80), under the publish count, which stays in view on both. Drafts
+// is today's queue without the follow-ups whose thread is listed; those show under their thread on
+// the Follow-ups tab.
 export function DraftsTabs({
   drafts,
   list,
@@ -28,6 +29,7 @@ export function DraftsTabs({
   ] as const;
   return (
     <>
+      <PublishCount drafts={drafts} />
       <div role="tablist" aria-label="Drafts and follow-ups" className="code-tabs">
         {tabs.map((t) => (
           <button
@@ -43,7 +45,7 @@ export function DraftsTabs({
       </div>
       <div role="tabpanel">
         {tab === 'drafts' ? (
-          <DraftQueue drafts={drafts} followUps={unlisted} />
+          <DraftQueue drafts={drafts} followUps={unlisted} count={false} />
         ) : (
           <FollowUps drafts={drafts} list={list} />
         )}
