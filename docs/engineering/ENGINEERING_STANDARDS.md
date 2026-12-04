@@ -140,12 +140,14 @@ GHSA-qm7q-q8h9-jg8q, moderate) in two ways, and both are replaced:
 - `overrides` in package.json forces the npm `dompurify` to `^3.5.0`. This is what
   `npm run audit:security` checks.
 - monaco also vendors its own copy (`esm/vs/base/browser/dompurify/dompurify.js`), which is the
-  one the UI would run. A `resolve.alias` in vite.config.ts makes monaco's import of that copy
-  load the npm `dompurify` instead; `scripts/viteConfig.test.ts` fails if the alias stops
-  applying.
+  one the UI would run. The `use-npm-dompurify` plugin in vite.config.ts makes monaco's import
+  of that copy load the npm `dompurify` instead, in the build (`plugins`) and in `npm run dev`
+  (the dependency optimizer's `rolldownOptions.plugins`). `scripts/viteConfig.test.ts` (build)
+  and `scripts/viteDevDompurify.test.ts` (dev pre-bundle) fail if either stops applying.
+  Because the plugin loads it, `dompurify` is also a direct dependency, at the same `^3.5.0`.
 
-Drop both once `monaco-editor` vendors DOMPurify 3.5.0 or later. `npm run smoke:monaco` checks
-the editors after either change.
+Drop all three (the override, the plugin and the direct dependency) once `monaco-editor` vendors
+DOMPurify 3.5.0 or later. `npm run smoke:monaco` checks the editors after either change.
 
 ## Security
 
