@@ -81,6 +81,7 @@ beforeEach(async () => {
     '#!/bin/sh\necho "vite $*" >> "$STUB_LOG"\nmkdir -p web/dist && echo built > web/dist/index.html\n',
   );
   writeFileSync(join(tmp, 'gitconfig'), '');
+  writeFileSync(stubLog, '');
 });
 
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
@@ -103,13 +104,7 @@ function update({ args = [], env = {} }: { args?: string[]; env?: Record<string,
   return { status: res.status, output: `${res.stdout}${res.stderr}` };
 }
 
-const stubCalls = () => {
-  try {
-    return readFileSync(stubLog, 'utf8').trim().split('\n').filter(Boolean);
-  } catch {
-    return [];
-  }
-};
+const stubCalls = () => readFileSync(stubLog, 'utf8').trim().split('\n').filter(Boolean);
 const headTag = () => runGit(clone, 'describe', '--exact-match', '--tags', 'HEAD');
 const updateLog = () => readFileSync(join(rbHome, 'update.log'), 'utf8');
 
@@ -140,7 +135,7 @@ describe('scripts/update.sh', () => {
     const { status, output } = update();
 
     expect(status).not.toBe(0);
-    expect(output).toContain('uncommitted changes');
+    expect(output).toContain('has uncommitted or untracked changes');
     expect(await headTag()).toBe('v0.1.0');
     expect(stubCalls()).toEqual([]);
   });

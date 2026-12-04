@@ -110,7 +110,9 @@ cases apart; never `(e as Error)`.
 
 - Vitest. Server tests (`server/**/*.test.ts`, node) go through HTTP with `buildApp(...).inject`
   against a temp `home` and real git fixtures (`server/testing/fixtures.ts`), with fakes for
-  `claude`, `gh` and `hc`. UI tests (`web/**/*.test.tsx`, jsdom) stub `fetch`.
+  `claude`, `gh` and `hc`. UI tests (`web/**/*.test.tsx`, jsdom) stub `fetch`. Script tests
+  (`scripts/**/*.test.ts`, node) run a shell script as a subprocess in a temp clone, with stub
+  commands on `PATH` and their own `HOME`, so they never act on the real checkout.
 - Read inject responses with the server's own type: `res.json<Session>()`, or
   `res.json<unknown>()` when the value only goes to `expect`.
 - Test behaviour through public interfaces, not private helpers. A test that needs to reach

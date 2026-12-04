@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Move this checkout to a release of review-boss: the latest one, or the vX.Y.Z tag given.
 # Fetches tags, checks out the tag detached, runs `npm ci` and builds the UI. Refuses to run
-# on a checkout with uncommitted changes. Output goes to the terminal and to update.log in the
-# review-boss home (REVIEW_BOSS_HOME, default ~/.review-boss), one run per file.
+# on a checkout with uncommitted or untracked changes. Output goes to the terminal and to
+# update.log in the review-boss home (REVIEW_BOSS_HOME, default ~/.review-boss), one run per file.
 # Restart review-boss afterwards. Usage: scripts/update.sh [vX.Y.Z]
 set -euo pipefail
 
@@ -16,7 +16,7 @@ fail() { echo "error: $*" >&2; exit 1; }
 main() {
   cd "$repo"
   if [ -n "$(git status --porcelain)" ]; then
-    fail "$repo has uncommitted changes; commit or stash them first"
+    fail "$repo has uncommitted or untracked changes; commit, stash or remove them first"
   fi
 
   local tag="${1:-}"
