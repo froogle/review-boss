@@ -1,11 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 
+import { RELEASE_VERSION } from '../../shared/version';
 import { ApplyFetchFailed, ApplyRefused, type Launcher, type UpdateCheck } from '../update';
 
 const VERSION_BODY = {
   type: 'object',
   required: ['version'],
-  properties: { version: { type: 'string', pattern: '^[0-9]+\\.[0-9]+\\.[0-9]+$' } },
+  properties: { version: { type: 'string', pattern: RELEASE_VERSION.source } },
 } as const;
 
 // Whether a newer review-boss release is available, skipping one, and applying one (spec #3,

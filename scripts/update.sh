@@ -22,7 +22,8 @@ main() {
   local tag="${1:-}"
   if [ -z "$tag" ]; then
     echo "Asking GitHub for the latest release..."
-    tag="$(gh release view --repo froogle/review-boss --json tagName --jq .tagName)"
+    # github.com by name: a GH_HOST set for another host mustn't redirect the lookup.
+    tag="$(gh release view --repo github.com/froogle/review-boss --json tagName --jq .tagName)"
   fi
   [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "not a release tag: $tag"
 

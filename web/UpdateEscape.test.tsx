@@ -6,10 +6,10 @@ import type { UpdateStatus } from './api';
 import { modalIsOpen } from './sessionPanels';
 import { UpdateBanner } from './UpdateBanner';
 
-// GH11 C15 defect (coordinator #327): real Chrome closes a modal <dialog> on a second Escape even
-// when its cancel event is prevented. The browser closes it without a cancellable cancel event,
-// which is what dialog.close() does here. Expected: the Updating overlay stays open and modal
-// until the page reloads, however the browser closes it.
+// Real Chrome closes a modal <dialog> on a second Escape even when its cancel event is prevented.
+// The browser closes it without a cancellable cancel event, which is what dialog.close() does
+// here. Expected: the Updating overlay stays open and modal until the page reloads, however the
+// browser closes it.
 
 afterEach(() => {
   cleanup();

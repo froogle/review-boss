@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { errorMessage } from '../shared/errors';
+import { RELEASE_VERSION } from '../shared/version';
 import type { Db } from './db';
 import type { Exec } from './exec';
 import { isJsonObject, type JsonObject, parseJson } from './json';
@@ -601,8 +602,8 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
         throw e;
       }
       const tag = ghString(ghObject(parseJson(stdout)), 'tag_name');
-      const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
-      if (version === undefined)
+      const version = tag.slice(1);
+      if (!tag.startsWith('v') || !RELEASE_VERSION.test(version))
         throw new TypeError(`Unexpected output from gh: ${tag} is not a release tag`);
       return { version, url: `https://github.com/froogle/review-boss/releases/tag/${tag}` };
     },

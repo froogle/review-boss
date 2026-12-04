@@ -2,7 +2,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { errorCode, errorMessage } from '../shared/errors';
-import { compareVersions } from '../shared/version';
+import { compareVersions, RELEASE_VERSION } from '../shared/version';
 import type { Db } from './db';
 import type { Exec } from './exec';
 import type { GitHub, Release } from './github';
@@ -29,7 +29,6 @@ export interface UpdateResult {
 }
 
 const RESULT_FILE = 'update-result.json';
-const RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 
 // The fields the launcher writes, checked; extra keys are ignored. Anything else is null.
 function narrowResult(value: unknown): UpdateResult | null {

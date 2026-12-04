@@ -347,7 +347,6 @@ describe('bin/review-boss: signals', () => {
     expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
   });
 
-  // This test and the next come from the debugger's GH9 verification suite.
   it("on Ctrl-C while the server runs, the server gets it once and its exit code is the launcher's", async () => {
     const l = launchAsync({ STUB_SIG_CALL: '1' });
     await until(has('server started'));

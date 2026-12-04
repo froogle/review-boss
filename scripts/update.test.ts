@@ -115,10 +115,19 @@ describe('scripts/update.sh', () => {
     expect(status).toBe(0);
     expect(await headTag()).toBe('v0.2.0');
     expect(stubCalls()).toEqual([
-      'gh release view --repo froogle/review-boss --json tagName --jq .tagName',
+      'gh release view --repo github.com/froogle/review-boss --json tagName --jq .tagName',
       'npm ci --no-audit --no-fund',
       'vite build --logLevel warn',
     ]);
+  });
+
+  it('asks github.com for the latest release even when GH_HOST names another host', async () => {
+    const { status } = update({ env: { GH_HOST: 'ghe.example.invalid' } });
+
+    expect(status).toBe(0);
+    expect(stubCalls()[0]).toBe(
+      'gh release view --repo github.com/froogle/review-boss --json tagName --jq .tagName',
+    );
   });
 
   it('honours an explicit tag, fetching it first, without asking gh', async () => {

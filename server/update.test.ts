@@ -527,8 +527,7 @@ describe('Update & restart', () => {
       await a.close();
     });
 
-    // Adopted from the debugger's held-out tests (GH11 verification, E6). Body unchanged but for
-    // `launched()`, its `app()` (renamed: no-shadow).
+    // Only the exact release tag on HEAD counts as a Release install.
     describe('held out', () => {
       const reason = async (a: ReturnType<typeof buildApp>) => {
         const s = await getUpdate(a);
@@ -536,7 +535,7 @@ describe('Update & restart', () => {
       };
 
       it.each(['v1.2.0-rc', 'v1.2.00', '1.2.0'])(
-        'E6 only a look-alike tag %s on HEAD -> not eligible',
+        'only a look-alike tag %s on HEAD -> not eligible',
         async (t) => {
           await runGit(appDir, 'tag', '-d', 'v1.2.0');
           await runGit(appDir, 'tag', t);
