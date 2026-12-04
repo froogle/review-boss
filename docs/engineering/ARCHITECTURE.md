@@ -53,7 +53,7 @@ anything that changes independently.
 | `web/`           | browser (bundled by Vite into `web/dist`) | the UI                                                                                                                                                                                                   |
 | `shared/`        | both                                      | pure code both runtimes use: the theme list, error helpers, the own-PR approve message, the fuzzy name match, which review findings land on which diagram node. Imports nothing from `server/` or `web/` |
 | `scripts/`       | Node.js, shell                            | install and update-to-a-release scripts, the release tag check, plus development scripts (dev server, contrast check, Monaco smoke test); shell scripts tested as subprocesses, Vite config in-process   |
-| `bin/`           | shell                                     | the `review-boss` launcher                                                                                                                                                                               |
+| `bin/`           | shell                                     | the `review-boss` launcher and its update loop                                                                                                                                                           |
 | `test/fixtures/` | –                                         | recorded claude transcripts and diagram fixtures replayed by tests                                                                                                                                       |
 | `docs/`          | –                                         | ADRs, engineering docs, agent-skill docs, screenshots                                                                                                                                                    |
 
@@ -159,7 +159,15 @@ review through `gh api` after the user confirms.
 
 **Stopping.** SIGINT/SIGTERM closes Fastify: SSE streams end, agents are cancelled, the hc
 runner waits for its terminals, folder trust and session logs to be cleaned up, then SQLite is
-closed.
+closed. Under the launcher, Ctrl-C reaches the server directly and a SIGTERM to the launcher is
+forwarded to it.
+
+**Updating.** The launcher (`bin/review-boss`) runs the server in a loop, with
+`REVIEW_BOSS_LAUNCHER=1`. When the server exits 75, the launcher reads the release tag from
+`<home>/update-target` and runs `scripts/update.sh <tag>`. If that fails after moving HEAD, it
+goes back to the previous commit (checkout, `npm ci`, build). It writes
+`<home>/update-result.json` and starts the server again with `--no-open`. Any other exit code
+ends it. The server never installs or builds itself.
 
 ## Configuration
 

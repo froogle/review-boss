@@ -2,6 +2,22 @@
 # review-boss launcher: runs the production build from the repo this script lives in.
 # Rebuilds the UI only when sources are newer than web/dist (or with --rebuild).
 # Other flags (--host, --port, --no-open, --version, --help) go to server/main.ts.
+#
+# Update loop: the server runs with REVIEW_BOSS_LAUNCHER=1. When it exits 75, the launcher
+# reads the release tag from <home>/update-target (home: REVIEW_BOSS_HOME, default
+# ~/.review-boss) and runs scripts/update.sh <tag>. If that fails after moving HEAD, it goes
+# back to the previous commit (checkout, npm ci, build); if going back fails too, it stops and
+# points at <home>/update.log. It writes <home>/update-result.json ({status, version[, log]})
+# and starts the server again with the same args plus --no-open. Any other exit code ends the
+# launcher with that code. A restarted server runs the new checkout, but this loop stays the
+# old launcher's until the next manual start.
+#
+# Signals: Ctrl-C reaches the server directly; the launcher ignores it and returns the
+# server's exit code. During an update, Ctrl-C aborts it, goes back if needed and then
+# restarts the server (press Ctrl-C again to quit). SIGTERM to the launcher is forwarded to the
+# server; SIGTERM to the whole process group reaches the server twice, which makes it skip its
+# cleanup. SIGTERM during an update stops the launcher without a restart, and update.sh may run
+# on to its end.
 set -euo pipefail
 
 # Resolve our real path through symlinks (~/.local/bin/review-boss -> <repo>/bin/review-boss).
@@ -14,31 +30,100 @@ while [ -L "$self" ]; do
   esac
 done
 repo="$(cd "$(dirname "$self")/.." && pwd -P)"
-cd "$repo"
 
-rebuild=0
-help=0
-args=()
-for arg in "$@"; do
-  case "$arg" in
-    --rebuild) rebuild=1 ;;
-    -h|--help|--version) help=1; args+=("$arg") ;;
-    *) args+=("$arg") ;;
-  esac
-done
+# An update checks out a new copy of this file mid-run, so everything below runs in functions
+# that bash has fully read before main starts; the last line runs main and exits.
 
-if [ ! -x node_modules/.bin/tsx ]; then
-  echo "review-boss: dependencies missing in $repo; run scripts/install.sh" >&2
-  exit 1
-fi
+# update-result.json: status version [log]. node does the JSON escaping; values travel as argv.
+write_result() {
+  node -e 'const [file, status, version, log] = process.argv.slice(1);
+require("node:fs").writeFileSync(file, JSON.stringify(log === undefined ? { status, version } : { status, version, log }));' "$@"
+}
 
-if [ "$help" = 0 ]; then
-  stamp=web/dist/index.html
-  if [ "$rebuild" = 1 ] || [ ! -f "$stamp" ] ||
-    [ -n "$(find web shared vite.config.ts package-lock.json -newer "$stamp" -not -path 'web/dist/*' -print -quit)" ]; then
-    echo "Building the UI..."
-    node_modules/.bin/vite build --logLevel warn
+# Runs the server in the background, so the TERM trap can run while it does (bash defers traps
+# until a foreground command ends), and returns its exit code.
+run_server() {
+  local child="" rc
+  trap '[ -n "$child" ] && kill -TERM "$child" 2>/dev/null || true' TERM
+  node_modules/.bin/tsx server/main.ts "$@" &
+  child=$!
+  while :; do
+    rc=0; wait "$child" || rc=$? # a trapped signal ends the wait early
+    kill -0 "$child" 2>/dev/null || break
+  done
+  rc=0; wait "$child" || rc=$? # the server's own exit code
+  trap - TERM
+  return "$rc"
+}
+
+# After the server exits 75: move to the release in <home>/update-target.
+apply_update() {
+  local home="$1" log="$1/update.log" target="" prev prev_sha rc
+  [ -f "$home/update-target" ] && target="$(cat "$home/update-target")"
+  rm -f "$home/update-target" # before acting on it: never replayed
+  if [[ ! "$target" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "invalid update target: '$target'" | tee "$log" >&2
+    write_result "$home/update-result.json" failed "" "$log"
+    return 0
   fi
-fi
+  prev="$(git describe --exact-match --tags HEAD 2>/dev/null || git rev-parse HEAD)"
+  prev_sha="$(git rev-parse HEAD)"
+  rc=0; scripts/update.sh "$target" || rc=$?
+  if [ "$rc" = 0 ]; then
+    write_result "$home/update-result.json" succeeded "${target#v}"
+    return 0
+  fi
+  # Nothing to undo when update.sh failed before its checkout (dirty tree, offline, no such
+  # tag): reinstalling would only risk a working install.
+  if [ "$(git rev-parse HEAD)" != "$prev_sha" ]; then
+    echo "Update to $target failed; going back to $prev..." >&2
+    if ! { git -c advice.detachedHead=false checkout --quiet --detach "$prev_sha" &&
+      npm ci --no-audit --no-fund &&
+      node_modules/.bin/vite build --logLevel warn; } 2>&1 | tee -a "$log"; then
+      echo "review-boss: going back to $prev failed; see $log" >&2
+      exit 1
+    fi
+  fi
+  write_result "$home/update-result.json" failed "${target#v}" "$log"
+}
 
-exec node_modules/.bin/tsx server/main.ts ${args[@]+"${args[@]}"}
+main() {
+  cd "$repo"
+  local home="${REVIEW_BOSS_HOME:-$HOME/.review-boss}"
+
+  local rebuild=0 help=0 args=() arg
+  for arg in "$@"; do
+    case "$arg" in
+      --rebuild) rebuild=1 ;;
+      -h|--help|--version) help=1; args+=("$arg") ;;
+      *) args+=("$arg") ;;
+    esac
+  done
+
+  if [ ! -x node_modules/.bin/tsx ]; then
+    echo "review-boss: dependencies missing in $repo; run scripts/install.sh" >&2
+    exit 1
+  fi
+
+  if [ "$help" = 0 ]; then
+    local stamp=web/dist/index.html
+    if [ "$rebuild" = 1 ] || [ ! -f "$stamp" ] ||
+      [ -n "$(find web shared vite.config.ts package-lock.json -newer "$stamp" -not -path 'web/dist/*' -print -quit)" ]; then
+      echo "Building the UI..."
+      node_modules/.bin/vite build --logLevel warn
+    fi
+  fi
+
+  export REVIEW_BOSS_LAUNCHER=1
+  local restart_args=(${args[@]+"${args[@]}"} --no-open) rc
+  # Ctrl-C reaches the server (or update.sh) directly; the launcher only has to survive it.
+  trap ':' INT
+  rc=0; run_server ${args[@]+"${args[@]}"} || rc=$?
+  while [ "$rc" = 75 ]; do
+    apply_update "$home"
+    rc=0; run_server "${restart_args[@]}" || rc=$?
+  done
+  return "$rc"
+}
+
+main "$@"; exit
