@@ -112,7 +112,8 @@ cases apart; never `(e as Error)`.
   against a temp `home` and real git fixtures (`server/testing/fixtures.ts`), with fakes for
   `claude`, `gh` and `hc`. UI tests (`web/**/*.test.tsx`, jsdom) stub `fetch`. Script tests
   (`scripts/**/*.test.ts`, node) run a shell script as a subprocess in a temp clone, with stub
-  commands on `PATH` and their own `HOME`, so they never act on the real checkout.
+  commands on `PATH` and their own `HOME`, so they never act on the real checkout. The Vite
+  config tests (`scripts/vite*.test.ts`) instead run Vite in-process with the app's own config.
 - Read inject responses with the server's own type: `res.json<Session>()`, or
   `res.json<unknown>()` when the value only goes to `expect`.
 - Test behaviour through public interfaces, not private helpers. A test that needs to reach

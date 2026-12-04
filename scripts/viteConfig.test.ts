@@ -10,9 +10,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // resolves monaco's import with the app's own config, so the alias can't silently stop applying.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const domSanitize = `${root}node_modules/monaco-editor/esm/vs/base/browser/domSanitize.js`;
+const monacoBrowser = `${root}node_modules/monaco-editor/esm/vs/base/browser/`;
+const domSanitize = `${monacoBrowser}domSanitize.js`;
 
-let server: ViteDevServer;
+let server: ViteDevServer | undefined; // undefined when createServer failed: its error is the one to see
 beforeAll(async () => {
   server = await createServer({
     configFile: `${root}vite.config.ts`,
@@ -21,10 +22,11 @@ beforeAll(async () => {
     logLevel: 'silent',
   });
 });
-afterAll(() => server.close());
+afterAll(() => server?.close());
 
 // The real file `./dompurify/dompurify.js` resolves to from `importer`, or '' when it resolves to nothing.
 async function resolveFrom(importer: string): Promise<string> {
+  if (server === undefined) throw new Error('The Vite server did not start');
   const resolved = await server.environments.client.pluginContainer.resolveId(
     './dompurify/dompurify.js',
     importer,
@@ -44,8 +46,9 @@ describe('vite.config.ts', () => {
   });
 
   it('leaves the same import from any other module alone', async () => {
-    const file = await resolveFrom(join(root, 'web', 'main.tsx'));
+    // A sibling of domSanitize.js, where the import does resolve: to monaco's own copy.
+    const file = await resolveFrom(`${monacoBrowser}dom.js`);
 
-    expect(file.startsWith(npmDompurify()), file).toBe(false);
+    expect(file).toBe(realpathSync(`${monacoBrowser}dompurify/dompurify.js`));
   });
 });
