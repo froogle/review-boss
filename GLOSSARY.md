@@ -44,5 +44,6 @@ Domain terms used across review-boss, server and web. Use these names in code, t
 - **GitHub module** (`server/github.ts`): everything review-boss asks of GitHub, per repo: slug, open PRs, a PR, an issue, review threads, the viewer's login, posting a review; and, not per repo, review-boss's own latest release. Two adapters sit behind it: `ghGitHub` (the `gh` CLI) and `FakeGitHub` (tests). The slug is resolved once and cached.
 - **Release**: a `vX.Y.Z` tag with a published, non-prerelease GitHub Release on `froogle/review-boss`. A tag alone isn't a release.
 - **Release install**: a clean checkout with HEAD detached exactly at the tag of its own version.
-- **Update check** (`UpdateCheck`, `server/update.ts`): the server asking GitHub for the latest release.
+- **Update check** (`UpdateCheck`, `server/update.ts`): the server asking GitHub for the latest release. Off when the user clears **Check for updates** in Settings.
+- **Skipped version**: a release the user chose to skip from the banner (one at a time). It and anything older stay hidden; a newer release shows again.
 - **Applying an update**: checking out the target tag, installing dependencies and building. Only `scripts/update.sh` does this, and only between server processes.

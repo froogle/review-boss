@@ -49,6 +49,7 @@ describe('GET /api/settings', () => {
       fontScale: 1,
       roots: [root],
       scanDepth: 3,
+      checkForUpdates: true,
       version: '1.2.3',
     });
     await app.close();
@@ -80,12 +81,26 @@ describe('PUT /api/settings', () => {
       fontScale: 1.2,
       roots: [root],
       scanDepth: 3,
+      checkForUpdates: true,
       version: '1.2.3',
     });
     await app.close();
 
     const restarted = buildApp({ home, roots: [root], appDir });
     expect(await getSettings(restarted)).toMatchObject({ theme: 'paper', fontScale: 1.2 });
+    await restarted.close();
+  });
+
+  it('turns update checks off and keeps it across restarts', async () => {
+    const app = buildApp({ home, roots: [root], appDir });
+    const res = await put(app, { checkForUpdates: false });
+    expect(res.json()).toMatchObject({ checkForUpdates: false, theme: 'navy' });
+    await app.close();
+
+    const restarted = buildApp({ home, roots: [root], appDir });
+    expect(await getSettings(restarted)).toMatchObject({ checkForUpdates: false });
+    await put(restarted, { theme: 'paper' });
+    expect(await getSettings(restarted)).toMatchObject({ checkForUpdates: false, theme: 'paper' });
     await restarted.close();
   });
 
@@ -126,6 +141,9 @@ describe('PUT /api/settings', () => {
     [{ fontScale: 0.5 }, 'fontScale'],
     [{ scanDepth: 0 }, 'scanDepth'],
     [{ scanDepth: 2.5 }, 'scanDepth'],
+    [{ checkForUpdates: 'false' }, 'checkForUpdates'],
+    [{ checkForUpdates: 0 }, 'checkForUpdates'],
+    [{ checkForUpdates: null }, 'checkForUpdates'],
     [{ colour: 'red' }, undefined],
   ])('rejects %j', async (payload, field) => {
     const app = buildApp({ home, roots: [root], appDir });

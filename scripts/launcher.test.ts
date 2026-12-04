@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { runGit } from '../server/testing/fixtures';
 
@@ -90,7 +90,21 @@ beforeEach(async () => {
   executable(
     join(bin, 'tsx'),
     `#!/bin/sh\necho "tsx $* launcher=$REVIEW_BOSS_LAUNCHER" >> "$STUB_LOG"\n${count('tsx')}` +
+      // On call STUB_SIG_CALL the server is a Node process, like the real one: a Node signal
+      // handler works even though bash starts a background job with SIGINT ignored.
+      '[ "$n" = "${STUB_SIG_CALL:-0}" ] && exec node "$STUB_SERVER_JS"\n' +
       'if [ "$n" = 1 ]; then exit "${STUB_FIRST_EXIT:-75}"; fi\n',
+  );
+  // That server logs each INT/TERM, exits STUB_SIG_EXIT after STUB_SIG_DELAY s, and exits 1 on
+  // a second signal.
+  writeFileSync(
+    join(tmp, 'server.js'),
+    `const fs = require('node:fs'); const log = (s) => fs.appendFileSync(process.env.STUB_LOG, s + '\\n');
+let got = 0;
+const on = (sig) => { got++; log('server got ' + sig + ' #' + got); if (got >= 2) process.exit(1);
+  setTimeout(() => process.exit(Number(process.env.STUB_SIG_EXIT ?? 0)), Number(process.env.STUB_SIG_DELAY ?? 0.6) * 1000); };
+process.on('SIGINT', () => on('INT')); process.on('SIGTERM', () => on('TERM'));
+log('server started'); setInterval(() => {}, 1000);\n`,
   );
   executable(
     join(bin, 'vite'),
@@ -110,6 +124,7 @@ const env = (over: Record<string, string> = {}) => ({
   GIT_CONFIG_GLOBAL: join(tmp, 'gitconfig'),
   GIT_CONFIG_NOSYSTEM: '1',
   STUB_LOG: stubLog,
+  STUB_SERVER_JS: join(tmp, 'server.js'),
   ...over,
 });
 
@@ -141,13 +156,26 @@ function launchAsync(over: Record<string, string> = {}) {
     cwd: tmp,
     env: env(over),
     detached: true,
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
-  return { pid: child.pid ?? 0, exited };
+  let out = '';
+  child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+  child.stderr.on('data', (d: Buffer) => (out += d.toString()));
+  const done = new Promise<{ code: number | null; signal: string | null }>((res) =>
+    child.on('exit', (code, signal) => res({ code, signal })),
+  );
+  return { child, done, out: () => out };
 }
-const logged = (line: string) =>
-  vi.waitFor(() => expect(stubCalls()).toContain(line), { timeout: 10_000, interval: 50 });
+async function until(pred: () => boolean, ms = 10_000) {
+  const end = Date.now() + ms;
+  while (!pred()) {
+    if (Date.now() > end) throw new Error('timeout; log:\n' + stubCalls().join('\n'));
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+const has = (s: string) => () => stubCalls().some((l) => l.includes(s));
+const gotCount = (sig: string) =>
+  stubCalls().filter((l) => l.startsWith(`server got ${sig}`)).length;
 
 describe('bin/review-boss: the update loop', () => {
   it('on exit 75 applies the update, records success and restarts with --no-open', async () => {
@@ -300,29 +328,50 @@ describe('bin/review-boss: behaviour without an update', () => {
 
 describe('bin/review-boss: signals', () => {
   it('forwards SIGTERM to the server and returns its exit code', async () => {
-    executable(
-      join(clone, 'node_modules', '.bin', 'tsx'),
-      '#!/bin/sh\ntrap \'echo "got TERM" >> "$STUB_LOG"; exit 0\' TERM\necho started >> "$STUB_LOG"\nwhile :; do sleep 0.1; done\n',
-    );
-    const { pid, exited } = launchAsync();
-    await logged('started');
+    const l = launchAsync({ STUB_SIG_CALL: '1' });
+    await until(has('server started'));
 
-    process.kill(pid, 'SIGTERM');
+    process.kill(l.child.pid ?? 0, 'SIGTERM');
 
-    expect(await exited).toBe(0);
-    expect(stubCalls()).toContain('got TERM');
+    expect((await l.done).code).toBe(0);
+    expect(gotCount('TERM')).toBe(1);
   });
 
   it('on Ctrl-C during an update, goes back to the previous release and restarts', async () => {
     setTarget('v0.2.0');
-    const { pid, exited } = launchAsync({ STUB_NPM_SLEEP: '3' });
-    await logged('npm ci --no-audit --no-fund'); // update.sh's install, after its checkout
+    const l = launchAsync({ STUB_NPM_SLEEP: '3' });
+    await until(has('npm ci --no-audit --no-fund')); // update.sh's install, after its checkout
 
-    process.kill(-pid, 'SIGINT'); // the whole process group, as a terminal sends it
+    process.kill(-(l.child.pid ?? 0), 'SIGINT'); // the whole process group, as a terminal sends it
 
-    expect(await exited).toBe(0);
+    expect((await l.done).code).toBe(0);
     expect(await headTag()).toBe('v0.1.0');
     expect(result()).toMatchObject({ status: 'failed', version: '0.2.0' });
     expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
   });
+
+  // From the debugger's held-out GH9 suite (.eng-team/artefacts/GH9/debugger-tests), unchanged.
+  it('S1 Ctrl-C to the group while the server runs: server sees INT once; launcher returns its code', async () => {
+    const l = launchAsync({ STUB_SIG_CALL: '1' });
+    await until(has('server started'));
+    process.kill(-(l.child.pid ?? 0), 'SIGINT');
+    const r = await l.done;
+    expect(gotCount('INT')).toBe(1);
+    expect(r).toEqual({ code: 0, signal: null });
+  }, 20_000);
+});
+
+describe('S7 re-wait', () => {
+  // From the debugger's held-out GH9 suite, unchanged.
+  it('S7 a second signal to the launcher during the server shutdown does not end the wait early', async () => {
+    const l = launchAsync({ STUB_SIG_CALL: '1', STUB_SIG_EXIT: '7', STUB_SIG_DELAY: '2' });
+    await until(has('server started'));
+    process.kill(l.child.pid ?? 0, 'SIGTERM');
+    await until(has('server got TERM'));
+    await new Promise((r) => setTimeout(r, 400));
+    process.kill(l.child.pid ?? 0, 'SIGINT'); // launcher only: trapped no-op, not forwarded
+    const r = await l.done;
+    expect(r.code).toBe(7);
+    expect(gotCount('INT')).toBe(0);
+  }, 30_000);
 });

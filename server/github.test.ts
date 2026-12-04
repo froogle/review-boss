@@ -870,6 +870,16 @@ describe('ghGitHub latestRelease', () => {
     await expect(ghGitHub(exec, tmp).latestRelease()).rejects.toThrow('Bad credentials');
   });
 
+  it('fails on another HTTP error, reported the way gh reports a 404', async () => {
+    const forbidden = Object.assign(new Error('Command failed: gh api'), {
+      stdout: '{"message":"Forbidden","status":"403"}',
+      stderr: 'gh: Forbidden (HTTP 403)\n',
+    });
+    const { exec } = stubExec(() => forbidden);
+
+    await expect(ghGitHub(exec, tmp).latestRelease()).rejects.toThrow();
+  });
+
   it.each([{ tag_name: 'v1.2' }, { tag_name: 'v1.2.3-rc.1' }, { tag_name: '1.2.3' }, {}])(
     'fails when the release tag is not vMAJOR.MINOR.PATCH: %j',
     async (body) => {

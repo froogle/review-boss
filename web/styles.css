@@ -14,6 +14,9 @@
   --sp-4: 16px;
   --sp-5: 24px;
   --sp-6: 32px;
+  /* Kept free at the right of the banner and of plain pages for the settings gear (36px wide,
+     --sp-3 from the edge), plus a gap. */
+  --gear-reserve: calc(var(--sp-3) + 36px + var(--sp-4));
 
   --radius-sm: 4px;
   --radius: 6px;
@@ -1633,7 +1636,10 @@ ul.diagram-legend > li + li {
   margin: 0;
   border-radius: 0;
   border-width: 0 0 1px;
-  padding: var(--sp-2) calc(var(--sp-3) + 36px + var(--sp-4)) var(--sp-2) var(--sp-4);
+  padding: var(--sp-2) var(--gear-reserve) var(--sp-2) var(--sp-4);
+}
+.update-banner > [role="alert"] {
+  margin: var(--sp-2) 0 0;
 }
 
 .session-body {
@@ -2748,7 +2754,7 @@ ul.rules-used code {
   box-shadow: none;
 }
 #root > main {
-  padding-right: calc(var(--sp-3) + 36px + var(--sp-4));
+  padding-right: var(--gear-reserve);
 }
 .settings-gear {
   display: grid;

@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { UpdateStatus } from './api';
+import { parseApiJson, type UpdateStatus } from './api';
 import { App } from './App';
 import { UPDATE_POLL_MS, UpdateBanner } from './UpdateBanner';
 
@@ -23,12 +23,35 @@ const upToDate: UpdateStatus = {
   available: false,
 };
 
-// The app's API, with GET /api/update answered by `update` (a Response for a failure).
-function stubApi(update: () => UpdateStatus | Response) {
-  const fetchMock = vi.fn(async (url: string) => {
+// The app's API, with GET /api/update answered by `update` and POST /api/update/skip by `skip`
+// (a Response for a failure).
+let settings: Record<string, unknown>;
+function stubApi(
+  update: () => UpdateStatus | Response,
+  skip: () => UpdateStatus | Response = () => new Response('not found', { status: 404 }),
+) {
+  settings = {
+    theme: 'navy',
+    fontScale: 1,
+    roots: ['/dev'],
+    scanDepth: 3,
+    checkForUpdates: true,
+    version: '1.2.0',
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/update/skip') {
+      const answer = skip();
+      return answer instanceof Response ? answer : Response.json(answer);
+    }
     if (url === '/api/update') {
       const answer = update();
       return answer instanceof Response ? answer : Response.json(answer);
+    }
+    if (url === '/api/settings') {
+      // GET, or PUT (the saved patch echoed onto the settings)
+      if (typeof init?.body === 'string')
+        settings = { ...settings, ...parseApiJson<Record<string, unknown>>(init.body) };
+      return Response.json(settings);
     }
     if (url === '/api/repos')
       return Response.json([{ path: '/dev/other', name: 'other', lastOpened: null }]);
@@ -115,5 +138,88 @@ describe('the update banner', () => {
     await act(() => vi.advanceTimersByTimeAsync(UPDATE_POLL_MS));
 
     await waitFor(() => expect(banner()).toBeNull());
+  });
+
+  it('stops asking once it is gone', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const fetchMock = stubApi(() => upToDate);
+    const { unmount } = render(<UpdateBanner />);
+    await waitFor(() => expect(updateAsked(fetchMock)).toBe(1));
+
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(UPDATE_POLL_MS * 2));
+
+    expect(updateAsked(fetchMock)).toBe(1);
+  });
+});
+
+describe('Skip this version', () => {
+  it('records the skip and hides the banner', async () => {
+    const fetchMock = stubApi(
+      () => newer,
+      () => ({ ...newer, available: false }),
+    );
+    render(<UpdateBanner />);
+    await screen.findByRole('status', { name: 'Update available' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
+
+    await waitFor(() => expect(banner()).toBeNull());
+    const posted = fetchMock.mock.calls.filter(([url]) => url === '/api/update/skip');
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.[1]).toMatchObject({ method: 'POST', body: '{"version":"1.3.0"}' });
+  });
+
+  it('keeps the banner and says why when the skip fails', async () => {
+    stubApi(
+      () => newer,
+      () => Response.json({ message: 'disk full' }, { status: 500 }),
+    );
+    render(<UpdateBanner />);
+    await screen.findByRole('status', { name: 'Update available' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Skip this version' }));
+
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not skip:');
+    expect(banner()).not.toBeNull();
+  });
+});
+
+describe('the Check for updates setting', () => {
+  it('when off, shows nothing and never asks', async () => {
+    const fetchMock = stubApi(() => newer);
+    render(<UpdateBanner checkForUpdates={false} />);
+
+    await act(() => Promise.resolve());
+
+    expect(updateAsked(fetchMock)).toBe(0);
+    expect(banner()).toBeNull();
+  });
+
+  it('hides the banner at once when turned off, and asks again when turned back on', async () => {
+    const fetchMock = stubApi(() => newer);
+    const { rerender } = render(<UpdateBanner checkForUpdates />);
+    await screen.findByRole('status', { name: 'Update available' });
+
+    rerender(<UpdateBanner checkForUpdates={false} />);
+    expect(banner()).toBeNull();
+    expect(updateAsked(fetchMock)).toBe(1);
+
+    rerender(<UpdateBanner checkForUpdates />);
+    await screen.findByRole('status', { name: 'Update available' });
+    expect(updateAsked(fetchMock)).toBe(2);
+  });
+
+  it('goes as soon as the box is cleared in Settings, without asking again', async () => {
+    const fetchMock = stubApi(() => newer);
+    render(<App />);
+    await screen.findByRole('status', { name: 'Update available' });
+    const asked = updateAsked(fetchMock);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Check for updates' }));
+
+    expect(banner()).toBeNull();
+    expect(updateAsked(fetchMock)).toBe(asked);
   });
 });

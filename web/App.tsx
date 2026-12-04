@@ -67,7 +67,7 @@ export function App(): JSX.Element {
   const removeSession = (id: number) => setSessions((list) => list.filter((x) => x.id !== id));
   return (
     <>
-      <UpdateBanner />
+      <UpdateBanner checkForUpdates={settingsState.settings?.checkForUpdates ?? true} />
       {screen()}
       {!inSession && settings}
     </>

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AppOptions, buildApp } from './app';
 import { type FakeGitHub, fakeGitHub } from './testing/fakeGitHub';
-import type { UpdateStatus } from './update';
+import { UpdateCheck, type UpdateStatus } from './update';
 
 // GET /api/update through buildApp: the update check asks GitHub (a FakeGitHub: never the
 // network) for the latest release, and `now` (a clock the tests move) drives its 24-hour cache.
@@ -48,6 +48,10 @@ const getUpdate = async (a: ReturnType<typeof buildApp>) =>
   (await a.inject({ method: 'GET', url: '/api/update' })).json<UpdateStatus>();
 
 const checks = () => github.calls.filter((c) => c.op === 'latestRelease').length;
+const putSettings = (a: ReturnType<typeof buildApp>, payload: object) =>
+  a.inject({ method: 'PUT', url: '/api/settings', payload });
+const skip = (a: ReturnType<typeof buildApp>, payload: object) =>
+  a.inject({ method: 'POST', url: '/api/update/skip', payload });
 
 describe('GET /api/update', () => {
   it('reports a newer release as available', async () => {
@@ -135,6 +139,7 @@ describe('GET /api/update', () => {
   });
 
   it('runs one check at a time: a request during a check waits for it', async () => {
+    const entered = vi.spyOn(UpdateCheck.prototype, 'status');
     // Hold the check open until both requests are in.
     let open = () => {};
     const gate = new Promise<void>((r) => (open = r));
@@ -148,11 +153,37 @@ describe('GET /api/update', () => {
     const a = app();
 
     const both = Promise.all([getUpdate(a), getUpdate(a)]);
-    await vi.waitFor(() => expect(checks()).toBe(1));
+    await vi.waitFor(() => expect(entered).toHaveBeenCalledTimes(2));
+    expect(checks()).toBe(1);
     open();
 
     expect((await both).map((s) => s.available)).toEqual([true, true]);
     expect(checks()).toBe(1);
+    await a.close();
+  });
+
+  it('counts the 24 hours from when a check started, however long it took', async () => {
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    const fakeLatest = github.latestRelease.bind(github);
+    github.latestRelease = async () => {
+      const latest = await fakeLatest();
+      await gate;
+      return latest;
+    };
+    github.release = release('1.3.0');
+    const started = clock;
+    const a = app();
+
+    const first = getUpdate(a);
+    await vi.waitFor(() => expect(checks()).toBe(1));
+    clock = new Date(started.getTime() + 60 * 60_000); // the check takes an hour
+    open();
+    await first;
+
+    clock = new Date(started.getTime() + DAY_MS);
+    await getUpdate(a);
+    expect(checks()).toBe(2);
     await a.close();
   });
 });
@@ -178,4 +209,85 @@ describe('the update check at startup', () => {
     expect(checks()).toBe(0);
     await a.close();
   });
+});
+
+describe('turning update checks off', () => {
+  it('hides a known release and asks GitHub no more', async () => {
+    github.release = release('1.3.0');
+    const a = app();
+    expect((await getUpdate(a)).available).toBe(true); // a result is cached
+    expect(checks()).toBe(1);
+
+    await putSettings(a, { checkForUpdates: false });
+    clock = new Date(clock.getTime() + DAY_MS); // the cache is stale: on, this would check
+
+    expect(await getUpdate(a)).toEqual({ current: '1.2.0', latest: null, available: false });
+    expect(checks()).toBe(1);
+    await a.close();
+  });
+
+  it('makes no call at startup', async () => {
+    const before = app();
+    await putSettings(before, { checkForUpdates: false });
+    await before.close();
+    const a = app({ checkUpdatesOnStart: true });
+
+    await a.ready();
+
+    expect(checks()).toBe(0);
+    await a.close();
+  });
+});
+
+describe('POST /api/update/skip', () => {
+  it('hides that version, also on later requests', async () => {
+    github.release = release('1.3.0');
+    const a = app();
+    await getUpdate(a);
+
+    const res = await skip(a, { version: '1.3.0' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<UpdateStatus>()).toEqual({
+      current: '1.2.0',
+      latest: release('1.3.0'),
+      available: false,
+    });
+    expect((await getUpdate(a)).available).toBe(false);
+    await a.close();
+  });
+
+  it('shows a newer release than the skipped one', async () => {
+    github.release = release('1.3.0');
+    const a = app();
+    await skip(a, { version: '1.3.0' });
+
+    github.release = release('1.4.0');
+    clock = new Date(clock.getTime() + DAY_MS);
+
+    expect(await getUpdate(a)).toMatchObject({ latest: release('1.4.0'), available: true });
+    await a.close();
+  });
+
+  it('keeps the skip through a settings save and a restart', async () => {
+    github.release = release('1.3.0');
+    const a = app();
+    await skip(a, { version: '1.3.0' });
+    await putSettings(a, { theme: 'paper', checkForUpdates: true });
+    await a.close();
+
+    const restarted = app();
+    expect((await getUpdate(restarted)).available).toBe(false);
+    await restarted.close();
+  });
+
+  it.each([{}, { version: 'v1.3.0' }, { version: '1.3' }, { version: 130 }])(
+    'rejects %j',
+    async (payload) => {
+      const a = app();
+
+      expect((await skip(a, payload)).statusCode).toBe(400);
+      await a.close();
+    },
+  );
 });
