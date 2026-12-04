@@ -63,6 +63,7 @@ When a newer release is out, a banner says so. It offers an **Update & restart**
 review-boss                     # start the server and open the browser
 review-boss --host 127.0.0.1    # only reachable from this machine
 review-boss --port 5000 --no-open
+review-boss --version           # print the version
 review-boss --help
 ```
 
@@ -71,6 +72,7 @@ review-boss --help
 | `--host <addr>` | `0.0.0.0` (every interface) | Address to bind (env `HOST`)                                                                                                                                 |
 | `--port <n>`    | `4317`                      | Port (env `PORT`)                                                                                                                                            |
 | `--no-open`     |                             | Don't open the browser (env `REVIEW_BOSS_NO_OPEN`)                                                                                                           |
+| `--version`     |                             | Print the version and exit                                                                                                                                   |
 | `--rebuild`     |                             | Rebuild the UI before starting. The launcher already rebuilds when files under `web/`, `vite.config.ts` or `package-lock.json` are newer than the last build |
 
 At startup it prints the localhost URL and, when bound to every interface, each network URL.
@@ -86,11 +88,13 @@ At startup it prints the localhost URL and, when bound to every interface, each 
 
 **Reviewing your own changes**: after picking a repo choose **Review my changes**, pick a base (default: the merge-base with the remote's default branch) and start. review-boss snapshots your working tree into a commit object and reviews that; your branch, index, files and stash are never modified. **Refresh snapshot** picks up later edits, and **Export review** gives you the result as Markdown.
 
+**Updates**: when a newer release is out, a banner at the top of every page says so, with its release notes and **Skip this version**. See [Updating](#updating).
+
 Keyboard: `[` and `]` show or hide the left and right panels; Esc leaves the code view; with focus in the drafts panel, `a` / `d` accept / discard the current suggestion and `j` / `k` move between drafts.
 
 ## Configuration
 
-**Settings** (gear icon): theme, text size, repo folders to scan (saved folders replace `REVIEW_BOSS_ROOTS`) and scan depth.
+**Settings** (gear icon): theme, text size, repo folders to scan (saved folders replace `REVIEW_BOSS_ROOTS`), scan depth and **Check for updates** (on by default; when off, review-boss never asks GitHub for releases). The panel also shows the running version.
 
 **Environment variables**
 

@@ -60,7 +60,7 @@ generated notes. A tag that fails gets no release: fix the problem and cut the n
 
 ## Conventions
 
-- **Tests**: `*.test.ts` under `server/` run in node; `*.test.tsx` under `web/` run in jsdom. Server tests go through HTTP (`buildApp(...).inject`) against a temp `home` dir; UI tests stub `fetch`.
+- **Tests**: `*.test.ts` under `server/`, `shared/` and `scripts/` run in node; `*.test.tsx` under `web/` run in jsdom. Server tests go through HTTP (`buildApp(...).inject`) against a temp `home` dir; UI tests stub `fetch`.
 - **Migrations**: append a SQL string to `migrations` in `server/db.ts`. Applied in order, tracked by `PRAGMA user_version`. Never edit a shipped one.
 - **External commands**: take an `Exec` (from `server/exec.ts`) as a dependency, never call `child_process` directly, so tests can pass a stub.
 - **Config/time**: pass `home`, `roots`, `now` into `buildApp`; don't read env or the clock inside modules.
