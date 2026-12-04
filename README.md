@@ -38,10 +38,22 @@ review-boss is a local web app for reviewing GitHub pull requests (or your own u
 ```sh
 git clone https://github.com/froogle/review-boss.git
 cd review-boss
+scripts/update.sh
 scripts/install.sh
 ```
 
-`scripts/install.sh` checks the prerequisites, runs `npm ci`, builds the UI and links `~/.local/bin/review-boss` to `bin/review-boss` in the checkout (it warns if `~/.local/bin` is not on your PATH). No root needed. Re-run it after `git pull` to update; `scripts/install.sh --uninstall` removes the launcher and leaves your data in `~/.review-boss` alone.
+`scripts/update.sh` moves the checkout to the latest release (it needs `gh`, logged in). `scripts/install.sh` checks the prerequisites, runs `npm ci`, builds the UI and links `~/.local/bin/review-boss` to `bin/review-boss` in the checkout (it warns if `~/.local/bin` is not on your PATH). No root needed. `scripts/install.sh --uninstall` removes the launcher and leaves your data in `~/.review-boss` alone. To update later, see [Updating](#updating).
+
+## Updating
+
+Stop review-boss, then in the checkout run:
+
+```sh
+scripts/update.sh          # the latest release
+scripts/update.sh v0.2.0   # a specific release, e.g. to go back one
+```
+
+It fetches the release tags, checks out the release, runs `npm ci` and builds the UI, and writes its output to `~/.review-boss/update.log` (in `REVIEW_BOSS_HOME` when set). It refuses to run when the checkout has uncommitted changes, so it can't overwrite your edits. Start `review-boss` again when it's done.
 
 ## Usage
 
