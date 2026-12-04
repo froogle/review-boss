@@ -120,6 +120,9 @@ export interface GitHub {
   // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
   postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
   replyToThread(repo: RepoRow, threadNodeId: string, body: string): Promise<PostedReply>;
+  // Resolves the thread outside any review (ADR 0005). Throws GhPostError with GitHub's error
+  // message (else gh's), or when GitHub's answer doesn't show the thread resolved.
+  resolveThread(repo: RepoRow, threadNodeId: string): Promise<void>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -158,6 +161,7 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
     replyToThread: inner.replyToThread.bind(inner),
+    resolveThread: inner.resolveThread.bind(inner),
   };
 }
 
@@ -438,6 +442,9 @@ const ADD_REPLY = `mutation AddReply($input: AddPullRequestReviewThreadReplyInpu
 const REPLY_TO_THREAD = `mutation ReplyToThread($input: AddPullRequestReviewThreadReplyInput!) {
   addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId url state } }
 }`;
+const RESOLVE_THREAD = `mutation ResolveThread($input: ResolveReviewThreadInput!) {
+  resolveReviewThread(input: $input) { thread { isResolved } }
+}`;
 const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
 }`;
@@ -611,6 +618,18 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
           throw new GhPostError(ghErrorText(e), { cause: e });
         throw new ReplyUnconfirmed(errorMessage(e), { cause: e });
       }
+    },
+    // Resolving again is harmless, so every failure is a refusal the user can retry: gh's, or an
+    // answer that doesn't show the thread resolved.
+    async resolveThread(repo, threadNodeId) {
+      let resolved: boolean;
+      try {
+        const data = await graphql(repo)(RESOLVE_THREAD, { input: { threadId: threadNodeId } });
+        resolved = ghBoolean(ghPath(data, 'resolveReviewThread', 'thread'), 'isResolved');
+      } catch (e) {
+        throw new GhPostError(ghErrorText(e), { cause: e });
+      }
+      if (!resolved) throw new GhPostError('GitHub did not confirm the thread was resolved');
     },
   };
 }

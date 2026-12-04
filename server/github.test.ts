@@ -807,6 +807,65 @@ describe('ghGitHub', () => {
     });
   });
 
+  describe('resolveThread', () => {
+    const resolvedAnswer = (thread: unknown) => ({
+      data: { resolveReviewThread: { thread } },
+    });
+    const resolve = (exec: Exec, dir: string) =>
+      ghGitHub(exec, join(tmp, dir)).resolveThread(repo(), 'PRRT_1');
+    const removed = (dir: string) =>
+      expect(existsSync(join(tmp, dir)) && readdirSync(join(tmp, dir))).toEqual([]);
+
+    it('resolves the thread through the request file', async () => {
+      const { exec, calls, ops } = stubGraphql(() => resolvedAnswer({ isResolved: true }));
+
+      await resolve(exec, 'resolve');
+      expect(ops).toEqual([{ op: 'ResolveThread', variables: { input: { threadId: 'PRRT_1' } } }]);
+      expect(calls.map((c) => c.cwd)).toEqual(['/dev/widgets']);
+      removed('resolve');
+    });
+
+    it("reports GitHub's refusal with its message, else gh's stderr", async () => {
+      const refused = resolve(
+        stubGraphql(() => graphqlFailure('Resource not accessible by integration', 'Other')).exec,
+        'resolve-refused',
+      );
+      await expect(refused).rejects.toThrow(GhPostError);
+      await expect(refused).rejects.toThrow(/^Resource not accessible by integration; Other$/);
+
+      const stderrOnly = Object.assign(new Error('exit 1'), {
+        stdout: '',
+        stderr: 'error connecting to api.github.com\n',
+      });
+      const offline = resolve(stubGraphql(() => stderrOnly).exec, 'resolve-offline');
+      await expect(offline).rejects.toThrow(GhPostError);
+      await expect(offline).rejects.toThrow(/^error connecting to api.github.com$/);
+      removed('resolve-refused');
+      removed('resolve-offline');
+    });
+
+    // Resolving again is harmless (ADR 0005), so an answer that doesn't show the thread resolved
+    // is a failure the user can retry, not a may-have-happened.
+    it('fails when the answer does not show the thread resolved', async () => {
+      const unconfirmed: unknown[] = [
+        resolvedAnswer(null),
+        resolvedAnswer({ isResolved: false }),
+        resolvedAnswer({}),
+        { data: null },
+      ];
+      for (const [i, answer] of unconfirmed.entries()) {
+        const resolving = resolve(stubExec(() => answer).exec, `resolve-unconfirmed-${i}`);
+        await expect(resolving).rejects.toThrow(GhPostError);
+      }
+      const timedOut = resolve(
+        stubGraphql(() => new Error('gh api timed out after 600 s')).exec,
+        'resolve-timed-out',
+      );
+      await expect(timedOut).rejects.toThrow(GhPostError);
+      await expect(timedOut).rejects.toThrow(/^gh api timed out after 600 s$/);
+    });
+  });
+
   it("learns the viewer's login from gh api user", async () => {
     const { exec, calls } = stubExec(() => ({ login: 'me', id: 1 }));
     expect(await ghGitHub(exec, tmp).viewer(repo())).toBe('me');
@@ -921,18 +980,26 @@ describe('withSlugCache', () => {
     db.close();
   });
 
-  it('replies in a thread without resolving the slug: the node id is enough', async () => {
+  it('replies in and resolves a thread without resolving the slug: the node id is enough', async () => {
     const home = mkdtempSync(join(tmpdir(), 'review-boss-slug-'));
     const db = openDb(home);
     const comment = { fullDatabaseId: '1', url: 'u', state: 'SUBMITTED' };
     const { exec, calls } = stubExec(() => ({
-      data: { addPullRequestReviewThreadReply: { comment } },
+      data: {
+        addPullRequestReviewThreadReply: { comment },
+        resolveReviewThread: { thread: { isResolved: true } },
+      },
     }));
     const gh = withSlugCache(db, ghGitHub(exec, home));
+    const noSlug = (): RepoRow => ({ id: 1, path: '/dev/widgets', owner: null, name: null });
 
-    await gh.replyToThread({ id: 1, path: '/dev/widgets', owner: null, name: null }, 'PRRT_1', 'x');
+    await gh.replyToThread(noSlug(), 'PRRT_1', 'x');
+    await gh.resolveThread(noSlug(), 'PRRT_1');
 
-    expect(calls.map((c) => c.args.slice(0, 2))).toEqual([['api', 'graphql']]);
+    expect(calls.map((c) => c.args.slice(0, 2))).toEqual([
+      ['api', 'graphql'],
+      ['api', 'graphql'],
+    ]);
     db.close();
   });
 });
