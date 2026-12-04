@@ -175,8 +175,15 @@ export function FollowUpCard({
   drafts: DraftsApi;
   inThread?: boolean;
 }): JSX.Element {
+  // Current in the Follow-ups tab's review focus (#83), marked like the queue's current draft.
+  const current = useReviewFocus()?.current === d.id;
   return (
-    <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
+    <li
+      data-draft-id={d.id}
+      tabIndex={-1}
+      aria-current={current || undefined}
+      className={`review-card accent-left draft-${d.state}${current ? ' current' : ''}`}
+    >
       <ReviewCardHead
         badge={<span className="badge origin-follow-up">Follow-up</span>}
         title={splitTitle(d.body).title}

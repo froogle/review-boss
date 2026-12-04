@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type Draft,
@@ -504,5 +504,137 @@ describe('Resolve a thread to answer (#82)', () => {
 
     await vi.waitFor(() => expect(screen.queryByRole('tablist')).toBeNull());
     expect(within(panel()).getByRole('status').textContent).toContain(warning);
+  });
+});
+
+describe('Drafts panel keys follow the open tab (#83)', () => {
+  const a = thread('PRRT_a', '10');
+  const b = thread('PRRT_b', '20');
+  const c = thread('PRRT_c', '30');
+  // Thread a has two follow-ups, b none (skipped), c one; 4 is a suggestion on the Drafts tab.
+  const drafts = () => [
+    draft({ id: 4, origin: 'agent', agentRunId: 5, state: 'suggested', body: 'Finding' }),
+    followUp(7, a, 'First'),
+    followUp(8, a, 'Second'),
+    followUp(9, c, 'Third'),
+  ];
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = () => {}; // jsdom has none; the queue scrolls to the current draft
+  });
+  const patches = (f: ReturnType<typeof stubApi>) =>
+    f.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+  // The card marked current in the open tab, and its id.
+  const current = () =>
+    within(screen.getByRole('tabpanel'))
+      .queryAllByRole('listitem')
+      .find((li) => li.getAttribute('aria-current') === 'true');
+  const currentId = () => current()?.dataset['draftId'] ?? null;
+  const openFollowUps = async () =>
+    userEvent.click(await screen.findByRole('tab', { name: 'Follow-ups (3)' }));
+
+  it('j / k step through the listed threads’ follow-ups in listing order, focusing each', async () => {
+    stubApi(drafts(), listOf([a, b, c]));
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await openFollowUps();
+
+    await userEvent.keyboard('j');
+    expect(currentId()).toBe('7');
+    expect(document.activeElement).toBe(current());
+    await userEvent.keyboard('j');
+    expect(currentId()).toBe('8');
+    await userEvent.keyboard('j');
+    expect(currentId()).toBe('9');
+    await userEvent.keyboard('j'); // stays on the last
+    expect(currentId()).toBe('9');
+    expect(document.activeElement).toBe(current());
+    await userEvent.keyboard('k');
+    expect(currentId()).toBe('8');
+  });
+
+  it('a accepts and d discards the selected follow-up, moving on to the next undecided one', async () => {
+    const fetchMock = stubApi(drafts(), listOf([a, b, c]));
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await openFollowUps();
+    await userEvent.keyboard('j');
+
+    await userEvent.keyboard('a');
+    await vi.waitFor(() => expect(currentId()).toBe('8'));
+    await userEvent.keyboard('d');
+    await vi.waitFor(() => expect(currentId()).toBe('9'));
+
+    expect(patches(fetchMock).map(([url, init]) => [url, init?.body])).toEqual([
+      ['/api/sessions/1/drafts/7', JSON.stringify({ state: 'accepted' })],
+      ['/api/sessions/1/drafts/8', JSON.stringify({ state: 'discarded' })],
+    ]);
+  });
+
+  it('on the Drafts tab, j / a act on the queue as before, not on the follow-ups', async () => {
+    const fetchMock = stubApi(drafts(), listOf([a, b, c]));
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Drafts (1)' }));
+
+    await userEvent.keyboard('j');
+    expect(currentId()).toBe('4');
+    expect(document.activeElement).toBe(current());
+    await userEvent.keyboard('a');
+
+    await vi.waitFor(() =>
+      expect(patches(fetchMock).map(([url, init]) => [url, init?.body])).toEqual([
+        ['/api/sessions/1/drafts/4', JSON.stringify({ state: 'accepted' })],
+      ]),
+    );
+  });
+
+  it('typing j, k, a or d in a thread’s comment box or a follow-up being edited enters the letter and acts on no draft', async () => {
+    const fetchMock = stubApi(drafts(), listOf([a, b, c]));
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await openFollowUps();
+    const [first] = within(screen.getByRole('list', { name: 'Threads to answer' })).getAllByRole(
+      'listitem',
+      { name: /^Thread / },
+    );
+    if (!first) throw new Error('no thread');
+
+    const box = within(first).getByRole('textbox', { name: 'Your reply' });
+    await userEvent.type(box, 'jkad');
+    expect(box).toHaveProperty('value', 'jkad');
+    expect(currentId()).toBeNull();
+
+    const [edit] = within(first).getAllByRole('button', { name: 'Edit' }); // on follow-up 7
+    if (!edit) throw new Error('no Edit');
+    await userEvent.click(edit);
+    const editor = within(first).getByRole('textbox', { name: 'Edit draft' });
+    await userEvent.type(editor, 'jkad');
+    expect(editor).toHaveProperty('value', 'Firstjkad');
+    expect(currentId()).toBeNull();
+
+    expect(patches(fetchMock)).toEqual([]);
+  });
+
+  it('opens tabs that come back (new commits) on Drafts, with the keys on the queue', async () => {
+    const api = stubApi(drafts(), listOf([a]), undefined, () => Response.json(listOf([])));
+    // A rebase onto new commits, done at once: the threads are fetched again for the new head.
+    const head = 'n'.repeat(40);
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/sessions/1/remote-head')
+        return Response.json({ headSha: head, changed: true });
+      if (url === '/api/sessions/1/rebase') return Response.json({ ...prSession, headSha: head });
+      return api(url, init);
+    });
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Follow-ups (1)' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Resolve' }));
+    await vi.waitFor(() => expect(screen.queryByRole('tablist')).toBeNull());
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rebase session' }));
+
+    const tab = await screen.findByRole('tab', { name: /^Drafts/ });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    tab.focus();
+    await userEvent.keyboard('j');
+    expect(currentId()).toBe('4');
   });
 });

@@ -1,4 +1,4 @@
-import { type JSX, useState } from 'react';
+import { type JSX, useEffect, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import {
@@ -9,13 +9,57 @@ import {
   type ThreadReplyResult,
 } from './api';
 import { type DraftsApi, where } from './draftQueue';
-import { DraftQueue, FollowUpCard, PublishCount } from './Drafts';
+import { draftCardIn, DraftQueue, FollowUpCard, PublishCount } from './Drafts';
+import { decideAndMoveOn, type ReviewFocus, ReviewFocusProvider, stepIn } from './reviewFocus';
 import { FollowUpThreadComments } from './ReviewThreadView';
 
 // Whether the drafts panel splits into Drafts and Follow-ups tabs (#80): on a PR session with
 // threads to answer, or when they could not be refreshed (the tab shows why).
 export const hasFollowUpsTab = (list: ReviewThreadList | null): list is ReviewThreadList =>
   list !== null && (list.toAnswer.length > 0 || list.error !== null);
+
+export type DraftsTab = 'drafts' | 'follow-ups';
+
+// A listed thread's follow-up drafts.
+const followUpsOf = (t: ReviewThread, drafts: DraftsApi): Draft[] =>
+  drafts.followUps.filter((d) => d.followUp?.threadNodeId === t.nodeId);
+
+// The Follow-ups tab's follow-up drafts, as they show: thread by thread, in listing order.
+export const listedFollowUps = (list: ReviewThreadList, drafts: DraftsApi): Draft[] =>
+  list.toAnswer.flatMap((t) => followUpsOf(t, drafts));
+
+// The Follow-ups tab's review focus (#83): the session's, with its own current draft, which j / k
+// move through `order` (listedFollowUps) and accepting or discarding moves on from, as on the
+// Drafts tab. The moved-to card gets focus.
+export function useFollowUpsFocus(
+  focus: ReviewFocus,
+  order: Draft[],
+  setState: DraftsApi['setState'],
+): ReviewFocus {
+  const [current, setCurrent] = useState<number | null>(null);
+  const [focusReq, setFocusReq] = useState<{ id: number; n: number } | null>(null);
+  useEffect(() => {
+    const panel = document.querySelector('.session-drafts');
+    if (focusReq && panel) draftCardIn(panel, focusReq.id)?.focus();
+  }, [focusReq]);
+  const moveTo = (d: Draft | null) => {
+    setCurrent(d?.id ?? null);
+    if (d) setFocusReq((r) => ({ id: d.id, n: (r?.n ?? 0) + 1 }));
+  };
+  return {
+    ...focus,
+    current,
+    next: () => moveTo(stepIn(order, current, 1)),
+    prev: () => moveTo(stepIn(order, current, -1)),
+    decide: (id, state) =>
+      decideAndMoveOn(
+        order.filter((d) => d.state === 'suggested'),
+        { id, state },
+        setState,
+        moveTo,
+      ),
+  };
+}
 
 // What a thread needs to reply and resolve (#81, #82): the session, where the refetched list goes,
 // and where a warning goes that must outlive the thread (it was resolved after a reply GitHub
@@ -28,17 +72,22 @@ interface ThreadActions {
 
 // The drafts panel's two tabs (#80), under the publish count, which stays in view on both. Drafts
 // is today's queue without the follow-ups whose thread is listed; those show under their thread on
-// the Follow-ups tab.
+// the Follow-ups tab, in its own review focus (useFollowUpsFocus).
 export function DraftsTabs({
   drafts,
   list,
   actions,
+  tab,
+  onTab,
+  followUpsFocus,
 }: {
   drafts: DraftsApi;
   list: ReviewThreadList;
   actions: ThreadActions;
+  tab: DraftsTab;
+  onTab: (tab: DraftsTab) => void;
+  followUpsFocus: ReviewFocus;
 }): JSX.Element {
-  const [tab, setTab] = useState<'drafts' | 'follow-ups'>('drafts');
   const listed = new Set(list.toAnswer.map((t) => t.nodeId));
   const unlisted = drafts.followUps.filter((d) => !listed.has(d.followUp?.threadNodeId ?? null));
   const tabs = [
@@ -55,7 +104,7 @@ export function DraftsTabs({
             role="tab"
             aria-selected={tab === t.key}
             className="code-tab"
-            onClick={() => setTab(t.key)}
+            onClick={() => onTab(t.key)}
           >
             {t.label}
           </button>
@@ -65,7 +114,9 @@ export function DraftsTabs({
         {tab === 'drafts' ? (
           <DraftQueue drafts={drafts} followUps={unlisted} count={false} />
         ) : (
-          <FollowUps drafts={drafts} list={list} actions={actions} />
+          <ReviewFocusProvider value={followUpsFocus}>
+            <FollowUps drafts={drafts} list={list} actions={actions} />
+          </ReviewFocusProvider>
         )}
       </div>
     </>
@@ -93,7 +144,7 @@ function FollowUps({
           <ThreadToAnswer
             key={t.id}
             thread={t}
-            followUps={drafts.followUps.filter((d) => d.followUp?.threadNodeId === t.nodeId)}
+            followUps={followUpsOf(t, drafts)}
             drafts={drafts}
             actions={actions}
           />

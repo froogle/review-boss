@@ -3,7 +3,13 @@ import { type JSX, type RefObject, useState } from 'react';
 import type { ReviewThreadList, Session } from './api';
 import type { DraftsApi } from './draftQueue';
 import { draftCardIn, DraftQueue } from './Drafts';
-import { DraftsTabs, hasFollowUpsTab } from './FollowUpsTab';
+import {
+  type DraftsTab,
+  DraftsTabs,
+  hasFollowUpsTab,
+  listedFollowUps,
+  useFollowUpsFocus,
+} from './FollowUpsTab';
 import { ExportReview } from './LocalSession';
 import { PostReview } from './PostReview';
 import type { ReviewFocus } from './reviewFocus';
@@ -28,20 +34,32 @@ export function DraftsPanel({
   threads: ReviewThreadList | null;
   onThreads: (list: ReviewThreadList) => void; // a thread action's refetched list (#81)
 }): JSX.Element {
+  const [tab, setTab] = useState<DraftsTab>('drafts');
+  const tabbed = hasFollowUpsTab(threads);
+  if (!tabbed && tab !== 'drafts') setTab('drafts'); // tabs that come back open on Drafts
+  const followUpsFocus = useFollowUpsFocus(
+    focus,
+    tabbed ? listedFollowUps(threads, drafts) : [],
+    drafts.setState,
+  );
+  const keysFocus = tabbed && tab === 'follow-ups' ? followUpsFocus : focus;
+
   // With focus in the drafts panel (not typing): j / k next / previous draft, a / d accept /
-  // discard the current one (through its own buttons, so the spinner and errors show) (#41).
+  // discard the current one (through its own buttons, so the spinner and errors show) (#41), on
+  // the open tab (#83).
   function onDraftsKey(e: React.KeyboardEvent<HTMLElement>) {
     if (!['a', 'd', 'j', 'k'].includes(e.key) || keyIsTaken(e)) return;
     e.preventDefault();
     if (e.key === 'j') {
-      focus.next();
+      keysFocus.next();
       return;
     }
     if (e.key === 'k') {
-      focus.prev();
+      keysFocus.prev();
       return;
     }
-    const card = focus.current === null ? undefined : draftCardIn(e.currentTarget, focus.current);
+    const id = keysFocus.current;
+    const card = id === null ? undefined : draftCardIn(e.currentTarget, id);
     card
       ?.querySelector<HTMLButtonElement>(
         e.key === 'a' ? 'button[data-action="accept"]' : 'button[data-action="discard"]',
@@ -60,7 +78,7 @@ export function DraftsPanel({
             {n}
           </p>
         ))}
-        {hasFollowUpsTab(threads) ? (
+        {tabbed ? (
           <DraftsTabs
             drafts={drafts}
             list={threads}
@@ -69,6 +87,9 @@ export function DraftsPanel({
               onThreads,
               onNotice: (n) => setNotices((ns) => [...ns, n]),
             }}
+            tab={tab}
+            onTab={setTab}
+            followUpsFocus={followUpsFocus}
           />
         ) : (
           <DraftQueue drafts={drafts} />
