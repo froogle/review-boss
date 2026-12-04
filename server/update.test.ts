@@ -527,6 +527,27 @@ describe('Update & restart', () => {
       await a.close();
     });
 
+    // Adopted from the debugger's held-out tests (GH11 verification, E6). Body unchanged but for
+    // `launched()`, its `app()` (renamed: no-shadow).
+    describe('held out', () => {
+      const reason = async (a: ReturnType<typeof buildApp>) => {
+        const s = await getUpdate(a);
+        return { canApply: s.canApply, reason: s.reason };
+      };
+
+      it.each(['v1.2.0-rc', 'v1.2.00', '1.2.0'])(
+        'E6 only a look-alike tag %s on HEAD -> not eligible',
+        async (t) => {
+          await runGit(appDir, 'tag', '-d', 'v1.2.0');
+          await runGit(appDir, 'tag', t);
+          expect(await reason(launched())).toEqual({
+            canApply: false,
+            reason: 'not at the v1.2.0 release tag',
+          });
+        },
+      );
+    });
+
     it("doesn't ask git when there is nothing to apply", async () => {
       github.release = release('1.2.0');
       await runGit(appDir, 'checkout', '--quiet', 'main');

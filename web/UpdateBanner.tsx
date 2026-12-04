@@ -1,4 +1,4 @@
-import { type JSX, useEffect, useState } from 'react';
+import { type JSX, useEffect, useRef, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { ApiError, getJson, postJson, type UpdateResult, type UpdateStatus } from './api';
@@ -135,10 +135,12 @@ function ResultNotice({
   );
 }
 
-// Over the whole page while the launcher applies the update. It reloads once the server is back:
-// when it reports a new version (only the new process can), or when it answers again after
-// being seen down (a failed update, rolled back: the reload shows the result). The old server
-// keeps answering while it stops, so an answer alone, or a last result, proves nothing.
+// A native modal <dialog> over the whole page while the launcher applies the update (the page's
+// shortcuts stand down while one is open; Escape is refused). It reloads, once, when the server
+// is back: when it reports a new version (only the new process can), or when it answers a poll
+// sent after it was seen down (a failed update, rolled back: the reload shows the result). The
+// old server keeps answering while it stops, so an answer alone, a slow answer to an earlier
+// poll, or a last result proves nothing.
 function UpdatingOverlay({
   version,
   from,
@@ -151,13 +153,18 @@ function UpdatingOverlay({
   reload: () => void;
 }): JSX.Element {
   const [late, setLate] = useState(false);
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
 
   useEffect(() => {
     let seenDown = false; // only polls after the 202 set it
+    let reloaded = false;
     const timer = setInterval(() => {
+      const downBefore = seenDown; // as known when this poll was sent
       getJson<UpdateStatus>('/api/update').then(
         (s) => {
-          if (!seenDown && s.current === from) return;
+          if (reloaded || (!downBefore && s.current === from)) return;
+          reloaded = true;
           clearInterval(timer);
           reload();
         },
@@ -174,8 +181,13 @@ function UpdatingOverlay({
   }, [from, reload]);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Updating" className="update-overlay">
-      <div className="panel">
+    <dialog
+      ref={ref}
+      className="panel update-overlay"
+      aria-label="Updating"
+      onCancel={(e) => e.preventDefault()}
+    >
+      <div>
         {late ? (
           <>
             <p>
@@ -189,6 +201,6 @@ function UpdatingOverlay({
           <p>Updating review-boss to v{version}… This page reloads when it's back.</p>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

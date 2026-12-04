@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { parseApiJson, type UpdateStatus } from './api';
 import { App } from './App';
+import { modalIsOpen } from './sessionPanels';
 import {
   UPDATE_POLL_MS,
   UPDATE_RESTART_POLL_MS,
@@ -40,7 +41,7 @@ const upToDate: UpdateStatus = {
 // (a Response for a failure).
 let settings: Record<string, unknown>;
 function stubApi(
-  update: () => UpdateStatus | Response,
+  update: () => UpdateStatus | Response | Promise<UpdateStatus | Response>,
   skip: () => UpdateStatus | Response = () => new Response('not found', { status: 404 }),
   apply: () => Response | Promise<Response> = () => new Response('not found', { status: 404 }),
 ) {
@@ -59,7 +60,7 @@ function stubApi(
       return answer instanceof Response ? answer : Response.json(answer);
     }
     if (url === '/api/update') {
-      const answer = update();
+      const answer = await update();
       return answer instanceof Response ? answer : Response.json(answer);
     }
     if (url === '/api/settings') {
@@ -352,7 +353,7 @@ describe('Update & restart', () => {
 
   describe('after the click', () => {
     // Polls of the overlay answer from `answer`, which each test moves through the restart.
-    let answer: () => UpdateStatus | Response;
+    let answer: () => UpdateStatus | Response | Promise<UpdateStatus | Response>;
     let reload: ReturnType<typeof vi.fn<() => void>>;
     // Fake time is frozen: let the fetches settle, then look.
     const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
@@ -408,6 +409,65 @@ describe('Update & restart', () => {
       await poll();
 
       expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads after a network error once the server answers', async () => {
+      await start();
+      await found('dialog', 'Updating');
+
+      answer = () => Promise.reject(new TypeError('Failed to fetch'));
+      await poll();
+      expect(reload).not.toHaveBeenCalled();
+      answer = () => eligible;
+      await poll();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a slow answer to a poll sent before the server was seen down', async () => {
+      await start();
+      await found('dialog', 'Updating');
+      let answerSlow = (_s: UpdateStatus) => {};
+      answer = () => new Promise<UpdateStatus>((r) => (answerSlow = r));
+      await poll(); // the old server, still up, is slow to answer this one
+      answer = () => new Response('closing', { status: 503 });
+      await poll();
+
+      await act(async () => answerSlow(eligible));
+
+      expect(reload).not.toHaveBeenCalled();
+      answer = () => eligible;
+      await poll();
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads once, however many answers come back', async () => {
+      await start();
+      await found('dialog', 'Updating');
+      const pending: ((s: UpdateStatus) => void)[] = [];
+      answer = () =>
+        new Promise<UpdateStatus>((r) => {
+          pending.push(r);
+        });
+      await poll();
+      await poll();
+
+      await act(async () => {
+        for (const r of pending) r({ ...upToDate, current: '1.3.0' });
+      });
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("is a modal the page behind it can't act under, and Escape leaves it open", async () => {
+      await start();
+      await found('dialog', 'Updating');
+
+      expect(modalIsOpen()).toBe(true);
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      await flush(); // the close request comes after the keydown's listeners
+      expect(modalIsOpen()).toBe(true);
+      expect(overlay()).not.toBeNull();
     });
 
     it("doesn't reload on the old server's answers before it goes down", async () => {
