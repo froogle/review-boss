@@ -7,6 +7,10 @@ const host = process.env['HOST'];
 export default defineConfig({
   root: 'web',
   plugins: [react()],
+  // monaco-editor vendors DOMPurify 3.4.17 (advisories GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q);
+  // its one import of that copy (vs/base/browser/domSanitize.js) gets the npm `dompurify`, held
+  // at a fixed version by package.json `overrides`. See ENGINEERING_STANDARDS.md, Dependencies.
+  resolve: { alias: [{ find: /^\.\/dompurify\/dompurify\.js$/, replacement: 'dompurify' }] },
   build: { outDir: 'dist', emptyOutDir: true },
   // `npm run dev`: Vite (HMR) on 4317 (HOST overrides 127.0.0.1), API under `tsx watch` on API_PORT.
   server: {

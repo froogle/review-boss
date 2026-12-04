@@ -134,10 +134,18 @@ them together; drop the alias once typescript-eslint supports the TypeScript 7 A
 named `@typescript/native`: typescript-estree declares an optional peer of that name, which
 npm 10 (bundled with Node 22) then tries to satisfy with a TypeScript 7.1 dev build.
 
-`overrides` in package.json forces `dompurify` to `^3.5.0`: `monaco-editor` 0.58.0 pins
-dompurify 3.4.17, which has advisories GHSA-hrxw-jjj6-2g2j (high) and GHSA-qm7q-q8h9-jg8q
-(moderate) that fail `npm run audit:security`. Drop the override once `monaco-editor` ships
-dompurify 3.5.0 or later; `npm run smoke:monaco` checks the editors after either change.
+`monaco-editor` 0.58.0 depends on dompurify 3.4.17 (advisories GHSA-hrxw-jjj6-2g2j, high, and
+GHSA-qm7q-q8h9-jg8q, moderate) in two ways, and both are replaced:
+
+- `overrides` in package.json forces the npm `dompurify` to `^3.5.0`. This is what
+  `npm run audit:security` checks.
+- monaco also vendors its own copy (`esm/vs/base/browser/dompurify/dompurify.js`), which is the
+  one the UI would run. A `resolve.alias` in vite.config.ts makes monaco's import of that copy
+  load the npm `dompurify` instead; `scripts/viteConfig.test.ts` fails if the alias stops
+  applying.
+
+Drop both once `monaco-editor` vendors DOMPurify 3.5.0 or later. `npm run smoke:monaco` checks
+the editors after either change.
 
 ## Security
 
