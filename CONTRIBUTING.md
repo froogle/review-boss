@@ -41,6 +41,24 @@ Also: `npm run lint:advisory` (complexity and size metrics, not blocking),
 `npm run audit:security` (`npm audit`, also a CI job), `npm run validate:release` (quality plus
 audit), `npm run architecture:graph` (a Mermaid module graph in `reports/`).
 
+## Cutting a release
+
+Versions are semver `X.Y.Z` with no prerelease suffix (no `-rc.1`); releases are tagged `vX.Y.Z`.
+On an up-to-date `main` with a clean tree (pushing to `main` directly needs the maintainer's
+ruleset bypass):
+
+```sh
+npm version minor            # or patch / major: bumps package.json and package-lock.json, commits, tags vX.Y.Z
+git push origin main --follow-tags
+```
+
+Pushing the tag runs the release workflow (`.github/workflows/release.yml`). On Node.js 22.20.0
+and 26 it checks the tag with `scripts/checkReleaseTag.sh` (the tag is `v` + the `package.json`
+version at that commit, has no prerelease suffix, and is on `main`), then runs
+`npm run validate:release`. Only if all of that passes does it publish a GitHub Release with
+generated notes. A tag that fails gets no release: fix the problem and cut the next version.
+Run `scripts/checkReleaseTag.sh vX.Y.Z` before pushing to check the tag locally.
+
 ## Conventions
 
 - **Tests**: `*.test.ts` under `server/` run in node; `*.test.tsx` under `web/` run in jsdom. Server tests go through HTTP (`buildApp(...).inject`) against a temp `home` dir; UI tests stub `fetch`.
