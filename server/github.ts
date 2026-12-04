@@ -93,6 +93,16 @@ export interface PostedReviewIds {
 }
 
 export class GhPostError extends Error {}
+// gh ran (or was cut off) but its answer can't be read: GitHub may have posted the reply.
+export class ReplyUnconfirmed extends Error {}
+
+// A reply posted in a review thread outside any review (ADR 0005): GitHub's fullDatabaseId as text,
+// and whether GitHub put it into the viewer's own pending review instead of publishing it.
+export interface PostedReply {
+  id: string;
+  url: string;
+  pending: boolean;
+}
 
 // Everything review-boss asks of GitHub, for one repo row at a time. The repo's owner/name
 // ("slug") is resolved once and cached on the row. `ghGitHub` is the adapter over the `gh` CLI;
@@ -109,6 +119,7 @@ export interface GitHub {
   // Posts one pending review, adds its threads and replies, then submits it (ADR 0003). Throws GhPostError
   // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
   postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
+  replyToThread(repo: RepoRow, threadNodeId: string, body: string): Promise<PostedReply>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -146,6 +157,7 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     reviewThreads: resolved(inner.reviewThreads.bind(inner)),
     viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
+    replyToThread: inner.replyToThread.bind(inner),
   };
 }
 
@@ -421,6 +433,11 @@ const ADD_THREAD = `mutation AddThread($input: AddPullRequestReviewThreadInput!)
 const ADD_REPLY = `mutation AddReply($input: AddPullRequestReviewThreadReplyInput!) {
   addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId } }
 }`;
+// A reply with no pullRequestReviewId: GitHub publishes it at once (ADR 0005), unless the viewer
+// has a pending review on the PR, which it then joins.
+const REPLY_TO_THREAD = `mutation ReplyToThread($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId url state } }
+}`;
 const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
 }`;
@@ -574,6 +591,26 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
     },
     async postReview(repo, number, review) {
       return postPendingReview(graphql(repo), await slug(repo), number, review);
+    },
+    // A failed gh run (it carries its output) is GitHub's or gh's refusal. Anything else (output
+    // that can't be read, a timeout) leaves the reply unconfirmed: GitHub may have posted it.
+    // `state` is PENDING or SUBMITTED; any other text counts as published, a missing one as unread.
+    async replyToThread(repo, threadNodeId, body) {
+      try {
+        const added = await graphql(repo)(REPLY_TO_THREAD, {
+          input: { pullRequestReviewThreadId: threadNodeId, body },
+        });
+        const comment = ghPath(added, 'addPullRequestReviewThreadReply', 'comment');
+        return {
+          id: ghString(comment, 'fullDatabaseId'),
+          url: ghString(comment, 'url'),
+          pending: ghString(comment, 'state') === 'PENDING',
+        };
+      } catch (e) {
+        if (e instanceof Error && ('stdout' in e || 'stderr' in e))
+          throw new GhPostError(ghErrorText(e), { cause: e });
+        throw new ReplyUnconfirmed(errorMessage(e), { cause: e });
+      }
     },
   };
 }
