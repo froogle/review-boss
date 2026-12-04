@@ -208,7 +208,6 @@ describe('Cartographer', () => {
     ['duplicate node id', map([node('a'), node('a')])],
     ['undeclared layer', map([{ ...node('a'), layer: 'views' }])],
     ['undeclared group', map([{ ...node('a'), group: 'payments' }])],
-    ['is in another layer', map([{ ...node('a'), layer: 'models', group: 'orders' }])],
     [
       'duplicate layer id',
       {
@@ -464,6 +463,22 @@ describe('Cartographer', () => {
       await app.close();
     });
 
+    it("moves a neighbour into its group's layer when the agent put it in another one", async () => {
+      const misplaced = {
+        ...neighbours,
+        nodes: neighbours.nodes.map((n) => (n.id === 'feature' ? { ...n, layer: 'services' } : n)),
+      };
+      const { app, session } = await withDiagram({
+        events: withResult(cartographerSample, { structured_output: misplaced }),
+      });
+
+      const res = await expand(app, session.id, 'sessions');
+      expect(res.statusCode, res.body).toBe(200);
+      const feature = res.json<SessionDiagram>().graph.nodes.find((n) => n.id === 'feature');
+      expect(feature).toMatchObject({ layer: 'flags', group: 'flagging' });
+      await app.close();
+    });
+
     it.each([
       ['does not match the schema', { layers: [], groups: [], nodes: [], edges: [{ from: 'a' }] }],
       [
@@ -637,6 +652,18 @@ describe('Cartographer', () => {
     expect(merged.edges).toEqual([
       { from: 'a', to: 'b', label: 'renders', why: 'A renders B per row.' },
     ]);
+  });
+
+  it("moves a node into its group's layer when the agent put it in another one", async () => {
+    const split = map([{ ...node('a'), layer: 'models', group: 'orders' }, node('b')]);
+    const { app, session } = await openSession({
+      events: withResult(cartographerSample, { structured_output: split }),
+    });
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/review` });
+    await cartographerRun(app, session.id, 'done');
+    const nodes = (await diagram(app, session.id)).json<SessionDiagram>().graph.nodes;
+    expect(nodes.find((n) => n.id === 'a')).toMatchObject({ layer: 'ui', group: 'orders' });
+    await app.close();
   });
 
   it("accepts nested groups (#35) and keeps them through an expansion; a new group's unknown parent is dropped", async () => {
