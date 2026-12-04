@@ -1,4 +1,4 @@
-import type { JSX, RefObject } from 'react';
+import { type JSX, type RefObject, useState } from 'react';
 
 import type { ReviewThreadList, Session } from './api';
 import type { DraftsApi } from './draftQueue';
@@ -49,14 +49,26 @@ export function DraftsPanel({
       ?.click();
   }
 
+  // Warnings from threads that have left the list (#82); kept here, as the tabs may go with them.
+  const [notices, setNotices] = useState<string[]>([]);
+
   return (
     <aside ref={panelRef} className="session-drafts" aria-label="Drafts" onKeyDown={onDraftsKey}>
       <div className="session-drafts-body">
+        {notices.map((n, i) => (
+          <p key={i} role="status">
+            {n}
+          </p>
+        ))}
         {hasFollowUpsTab(threads) ? (
           <DraftsTabs
             drafts={drafts}
             list={threads}
-            actions={{ sessionId: session.id, onThreads }}
+            actions={{
+              sessionId: session.id,
+              onThreads,
+              onNotice: (n) => setNotices((ns) => [...ns, n]),
+            }}
           />
         ) : (
           <DraftQueue drafts={drafts} />

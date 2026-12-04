@@ -17,10 +17,13 @@ import { FollowUpThreadComments } from './ReviewThreadView';
 export const hasFollowUpsTab = (list: ReviewThreadList | null): list is ReviewThreadList =>
   list !== null && (list.toAnswer.length > 0 || list.error !== null);
 
-// What a thread needs to post a reply (#81): the session, and where the refetched list goes.
+// What a thread needs to reply and resolve (#81, #82): the session, where the refetched list goes,
+// and where a warning goes that must outlive the thread (it was resolved after a reply GitHub
+// didn't publish).
 interface ThreadActions {
   sessionId: number;
   onThreads: (list: ReviewThreadList) => void;
+  onNotice: (text: string) => void;
 }
 
 // The drafts panel's two tabs (#80), under the publish count, which stays in view on both. Drafts
@@ -113,6 +116,8 @@ function ThreadToAnswer({
 }) {
   const root = t.comments[0];
   if (!root) throw new Error(`Review thread ${t.id} has no comments`);
+  const nodeId = t.nodeId;
+  if (nodeId === null) throw new Error(`Review thread ${t.id} has no node id`);
   const place = t.fileLevel
     ? `${t.path} (whole file)`
     : where(t.path, { line: t.startLine ?? t.line, endLine: t.line });
@@ -146,50 +151,103 @@ function ThreadToAnswer({
           ))}
         </ul>
       )}
-      <ReplyBox
-        url={`/api/sessions/${actions.sessionId}/threads/${encodeURIComponent(t.nodeId ?? '')}/reply`}
-        onReplied={(list) => {
+      <ThreadBox
+        nodeId={nodeId}
+        url={`/api/sessions/${actions.sessionId}/threads/${encodeURIComponent(nodeId)}`}
+        onThreads={(list) => {
           actions.onThreads(list);
           drafts.reload();
         }}
+        onNotice={(text) => actions.onNotice(`${place}: ${text}`)}
       />
     </li>
   );
 }
 
-// An empty box to reply in the thread straight away (#81), separate from any follow-up draft. A
-// reply that posted clears the box, with the server's warning if it isn't published; one that
-// failed keeps the text and shows why.
-function ReplyBox({
+// An empty box to reply in the thread straight away (#81) or resolve it (#82), separate from any
+// follow-up draft. Resolve posts the text first, if there is any. A reply that posted clears the
+// box, with the server's warning if it isn't published (lifted to the panel if the thread is then
+// resolved); one that failed keeps the text. A resolve that failed after a reply offers Retry
+// resolve, which only resolves.
+function ThreadBox({
+  nodeId,
   url,
-  onReplied,
+  onThreads,
+  onNotice,
 }: {
+  nodeId: string;
   url: string;
-  onReplied: (list: ReviewThreadList) => void;
+  onThreads: (list: ReviewThreadList) => void;
+  onNotice: (text: string) => void;
 }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [warning, setWarning] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  async function comment() {
+  const [retry, setRetry] = useState(false);
+
+  async function run(action: () => Promise<void>) {
     setBusy(true);
+    setError(null);
+    setRetry(false);
     try {
-      const result = await postJson<ThreadReplyResult>(url, { body: text });
-      setText('');
-      setError(result.warning);
-      onReplied(result);
+      await action();
     } catch (e) {
       setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   }
+  async function reply(): Promise<ThreadReplyResult> {
+    const result = await postJson<ThreadReplyResult>(`${url}/reply`, { body: text });
+    setText('');
+    setWarning(result.warning);
+    return result;
+  }
+  async function resolveOnly(notice: string | null) {
+    onThreads(await postJson<ReviewThreadList>(`${url}/resolve`));
+    if (notice !== null) onNotice(notice);
+  }
+  const comment = () => run(async () => onThreads(await reply()));
+  const resolve = () =>
+    run(async () => {
+      if (text.trim() === '') return resolveOnly(warning);
+      const replied = await reply();
+      try {
+        await resolveOnly(replied.warning);
+      } catch (e) {
+        // Show the posted reply, unless the refetched list no longer holds this thread.
+        if (replied.toAnswer.some((t) => t.nodeId === nodeId)) onThreads(replied);
+        setRetry(true);
+        throw e;
+      }
+    });
+  const retryResolve = () =>
+    run(async () => {
+      try {
+        await resolveOnly(warning);
+      } catch (e) {
+        setRetry(true);
+        throw e;
+      }
+    });
+
   return (
     <div>
       <textarea aria-label="Your reply" value={text} onChange={(e) => setText(e.target.value)} />
       <button type="button" disabled={busy || text.trim() === ''} onClick={() => void comment()}>
         Comment
       </button>
+      <button type="button" disabled={busy} onClick={() => void resolve()}>
+        Resolve
+      </button>
+      {warning !== null && <p role="alert">{warning}</p>}
       {error !== null && <p role="alert">{error}</p>}
+      {retry && (
+        <button type="button" disabled={busy} onClick={() => void retryResolve()}>
+          Retry resolve
+        </button>
+      )}
     </div>
   );
 }

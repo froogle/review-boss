@@ -169,6 +169,12 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     },
     async resolveThread(repo: RepoRow, threadNodeId: string) {
       record('resolveThread', [repo.path, threadNodeId]);
+      const thread = [...gh.threads.values()].flat().find((t) => t.nodeId === threadNodeId);
+      if (!thread)
+        throw new GhPostError(
+          `Could not resolve to a node with the global id of '${threadNodeId}'`,
+        );
+      thread.resolved = true;
     },
   };
   function record(op: keyof GitHub, args: unknown[]) {

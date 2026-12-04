@@ -119,16 +119,18 @@ const followUp = (id: number, t: ReviewThread, body: string): Draft =>
     },
   });
 
-// A fake server: the drafts (PATCH applies), the review-threads list as given, and `reply`'s answer
-// to a Comment (#81).
+// A fake server: the drafts (PATCH applies), the review-threads list as given, and the answers to
+// a reply (#81) and a resolve (#82).
 function stubApi(
   drafts: Draft[],
   list: ReviewThreadList | null,
   reply: () => Response = () => new Response('not found', { status: 404 }),
+  resolve: () => Response = () => new Response('not found', { status: 404 }),
 ) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/sessions/1/files') return Response.json([]);
     if (/^\/api\/sessions\/1\/threads\/[^/]+\/reply$/.test(url)) return reply();
+    if (/^\/api\/sessions\/1\/threads\/[^/]+\/resolve$/.test(url)) return resolve();
     if (url === '/api/sessions/1/review-threads' && list) return Response.json(list);
     const method = init?.method ?? 'GET';
     if (url === '/api/sessions/1/drafts' && method === 'GET') return Response.json(drafts);
@@ -355,5 +357,152 @@ describe('Comment on a thread to answer (#81)', () => {
 
     expect((await within(item).findByRole('alert')).textContent).toContain(warning);
     expect(box.value).toBe('');
+  });
+});
+
+describe('Resolve a thread to answer (#82)', () => {
+  const a = thread('PRRT_a', '10');
+  const b = thread('PRRT_b', '20', { path: 'src/other.ts' });
+  // `a` after the reply: the new comment is the viewer's.
+  const answered: ReviewThread = { ...a, comments: [...a.comments, comment('12', 'me', 'Done.')] };
+  const replied = (warning: string | null = null): ThreadReplyResult => ({
+    ...listOf([answered, b]),
+    warning,
+  });
+  const failed = (error: string) => () => Response.json({ error }, { status: 502 });
+
+  async function openThread(
+    reply: () => Response,
+    resolve: () => Response,
+    toAnswer: ReviewThread[] = [a, b],
+  ) {
+    const fetchMock = stubApi([], listOf(toAnswer), reply, resolve);
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await userEvent.click(
+      await screen.findByRole('tab', { name: `Follow-ups (${toAnswer.length})` }),
+    );
+    const item = screen.getByRole('listitem', { name: 'Thread by me on src/app.ts:2' });
+    const actions = () =>
+      fetchMock.mock.calls
+        .map(([url]) => url)
+        .filter((url) => /threads\/PRRT_a\/(reply|resolve)$/.test(url))
+        .map((url) => url.replace(/^.*\//, ''));
+    const draftLoads = () =>
+      fetchMock.mock.calls.filter(([url]) => url === '/api/sessions/1/drafts').length;
+    return {
+      fetchMock,
+      item,
+      actions,
+      draftLoads,
+      box: within(item).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your reply' }),
+      resolveButton: within(item).getByRole<HTMLButtonElement>('button', { name: 'Resolve' }),
+    };
+  }
+  const gone = () =>
+    expect(screen.queryByRole('listitem', { name: 'Thread by me on src/app.ts:2' })).toBeNull();
+
+  it('only resolves when the box is empty, then shows the new list and reloads the drafts', async () => {
+    const { fetchMock, actions, draftLoads, resolveButton } = await openThread(
+      () => Response.json(replied()),
+      () => Response.json(listOf([b])),
+    );
+    const loadsBefore = draftLoads();
+
+    await userEvent.click(resolveButton);
+
+    await vi.waitFor(gone);
+    expect(actions()).toEqual(['resolve']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/threads/PRRT_a/resolve',
+      expect.objectContaining({ method: 'POST' }),
+    );
+    expect(draftLoads()).toBeGreaterThan(loadsBefore);
+  });
+
+  it('only resolves when the box holds only whitespace', async () => {
+    const { actions, box, resolveButton } = await openThread(
+      () => Response.json(replied()),
+      () => Response.json(listOf([b])),
+    );
+    await userEvent.type(box, '  ');
+
+    await userEvent.click(resolveButton);
+
+    await vi.waitFor(gone);
+    expect(actions()).toEqual(['resolve']);
+  });
+
+  it('posts the text as a reply, then resolves', async () => {
+    const { fetchMock, actions, box, resolveButton } = await openThread(
+      () => Response.json(replied()),
+      () => Response.json(listOf([b])),
+    );
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(resolveButton);
+
+    await vi.waitFor(gone);
+    expect(actions()).toEqual(['reply', 'resolve']);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/threads/PRRT_a/reply',
+      expect.objectContaining({ body: JSON.stringify({ body: 'Done.' }) }),
+    );
+  });
+
+  it('keeps the text and does not resolve when the reply fails', async () => {
+    const { item, actions, box, resolveButton } = await openThread(
+      failed('GitHub did not post the reply: Not allowed'),
+      () => Response.json(listOf([b])),
+    );
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(resolveButton);
+
+    expect((await within(item).findByRole('alert')).textContent).toContain(
+      'GitHub did not post the reply: Not allowed',
+    );
+    expect(box.value).toBe('Done.');
+    expect(actions()).toEqual(['reply']);
+  });
+
+  it('clears the box when the reply posts but the resolve fails, shows the reply, and offers Retry resolve, which only resolves', async () => {
+    let resolves = 0;
+    const { item, actions, box, resolveButton } = await openThread(
+      () => Response.json(replied()),
+      () =>
+        resolves++ === 0
+          ? failed('GitHub did not resolve the thread: Not allowed')()
+          : Response.json(listOf([b])),
+    );
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(resolveButton);
+
+    expect((await within(item).findByRole('alert')).textContent).toContain(
+      'GitHub did not resolve the thread: Not allowed',
+    );
+    expect(box.value).toBe('');
+    await within(item).findByText('Done.'); // the reply's list, which still lists the thread
+    await userEvent.type(box, 'Unsent');
+
+    await userEvent.click(within(item).getByRole('button', { name: 'Retry resolve' }));
+
+    await vi.waitFor(gone);
+    expect(actions()).toEqual(['reply', 'resolve', 'resolve']);
+  });
+
+  it("keeps the reply's warning in view when resolving the last thread removes the tabs", async () => {
+    const warning = 'Your reply went into your pending review on GitHub.';
+    const { box, resolveButton } = await openThread(
+      () => Response.json({ ...listOf([answered]), warning }),
+      () => Response.json(listOf([])),
+      [a],
+    );
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(resolveButton);
+
+    await vi.waitFor(() => expect(screen.queryByRole('tablist')).toBeNull());
+    expect(within(panel()).getByRole('status').textContent).toContain(warning);
   });
 });

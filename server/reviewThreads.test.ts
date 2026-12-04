@@ -432,6 +432,75 @@ describe('POST /api/sessions/:id/threads/:nodeId/reply (#81)', () => {
   });
 });
 
+describe('POST /api/sessions/:id/threads/:nodeId/resolve (#82)', () => {
+  type App = Awaited<ReturnType<typeof openSession>>['app'];
+  const resolve = (app: App, id: number, nodeId: string) =>
+    app.inject({ method: 'POST', url: `/api/sessions/${id}/threads/${nodeId}/resolve` });
+  const mine = () => fakeThread('PRRT_1', [comment('10', 'me', 'Rename this')]);
+  const resolves = (github: Awaited<ReturnType<typeof openSession>>['github']) =>
+    github.calls.filter((c) => c.op === 'resolveThread').map((c) => c.args);
+
+  it('resolves the thread, fetches the threads again and returns the list without it', async () => {
+    const { app, github, id } = await openSession([
+      mine(),
+      fakeThread('PRRT_2', [comment('20', 'me', 'And this')]),
+    ]);
+    await fetchList(app, id);
+
+    const res = await resolve(app, id, 'PRRT_1');
+
+    expect(res.statusCode).toBe(200);
+    expect(resolves(github)).toEqual([[expect.any(String), 'PRRT_1']]);
+    const result = res.json<ReviewThreadList>();
+    expect(result.error).toBeNull();
+    expect(result.toAnswer.map((t) => t.nodeId)).toEqual(['PRRT_2']);
+    expect(result.threads.map((t) => [t.nodeId, t.resolved])).toEqual([
+      ['PRRT_1', true],
+      ['PRRT_2', false],
+    ]);
+    await app.close();
+  });
+
+  it('refuses a thread the session does not have, and an unknown session', async () => {
+    const { app, github, id } = await openSession([mine()]);
+    await fetchList(app, id);
+
+    const unknown = await resolve(app, id, 'PRRT_other');
+    expect([unknown.statusCode, unknown.json()]).toEqual([404, { error: 'No such thread' }]);
+    const noSession = await resolve(app, id + 1, 'PRRT_1');
+    expect([noSession.statusCode, noSession.json()]).toEqual([404, { error: 'No such session' }]);
+    expect(resolves(github)).toEqual([]);
+    await app.close();
+  });
+
+  it("returns GitHub's message when GitHub refuses to resolve", async () => {
+    const { app, github, id } = await openSession([mine()]);
+    await fetchList(app, id);
+    github.fail.resolveThread = new GhPostError('Resource not accessible by integration');
+
+    const res = await resolve(app, id, 'PRRT_1');
+
+    expect([res.statusCode, res.json()]).toEqual([
+      502,
+      { error: 'GitHub did not resolve the thread: Resource not accessible by integration' },
+    ]);
+    await app.close();
+  });
+
+  it('reports success with the last stored threads and the error when the fetch after resolving fails', async () => {
+    const { app, github, id } = await openSession([mine()]);
+    const before = await fetchList(app, id);
+    github.fail.reviewThreads = new Error('GitHub is down');
+
+    const res = await resolve(app, id, 'PRRT_1');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<ReviewThreadList>()).toEqual({ ...before, error: 'GitHub is down' });
+    expect(resolves(github)).toHaveLength(1);
+    await app.close();
+  });
+});
+
 describe('getReviewThreads (agent context)', () => {
   it('returns the threads as last fetched for the session', async () => {
     const { app, github, id } = await openSession([
