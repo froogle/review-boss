@@ -26,6 +26,22 @@ export interface ReviewThread {
   comments: ReviewComment[]; // oldest first
 }
 
+// The PR's review threads as the review-threads route returns them (#80): every thread, the
+// threads to answer among them, and why they may be out of date (the sync or the viewer failed,
+// so `threads` are the last stored ones).
+export interface ReviewThreadList {
+  threads: ReviewThread[];
+  toAnswer: ReviewThread[];
+  error: string | null;
+}
+
+// What the reply route returns (#81): the thread list fetched again, as the review-threads route
+// returns it, and a warning when the reply exists but isn't what the user expects (it went into
+// their pending review, or GitHub's answer could not be read), so it mustn't be sent again.
+export interface ThreadReplyResult extends ReviewThreadList {
+  warning: string | null;
+}
+
 // Replaces the session's stored threads with GitHub's current ones and returns them.
 export async function syncReviewThreads(
   deps: { db: Db; github: GitHub },

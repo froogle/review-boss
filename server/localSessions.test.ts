@@ -397,6 +397,23 @@ describe('local sessions', () => {
       payload: { event: 'COMMENT', body: '', comments: [], summaryDraftIds: [] },
     });
     expect(post.statusCode).toBe(400);
+    const reply = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/reply`,
+      payload: { body: 'Done.' },
+    });
+    expect([reply.statusCode, reply.json()]).toEqual([
+      400,
+      { error: 'Not available when reviewing local changes' },
+    ]);
+    const resolve = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/resolve`,
+    });
+    expect([resolve.statusCode, resolve.json()]).toEqual([
+      400,
+      { error: 'Not available when reviewing local changes' },
+    ]);
     expect(github.calls).toEqual([]);
     await app.close();
   });

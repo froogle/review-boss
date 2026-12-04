@@ -6,7 +6,14 @@ import { describe, expect, it } from 'vitest';
 
 import { openDb } from './db';
 import type { Exec } from './exec';
-import { ghGitHub, GhPostError, type RepoRow, type ReviewPayload, withSlugCache } from './github';
+import {
+  ghGitHub,
+  GhPostError,
+  ReplyUnconfirmed,
+  type RepoRow,
+  type ReviewPayload,
+  withSlugCache,
+} from './github';
 import { isJsonObject, parseJson } from './json';
 
 // The gh adapter's contract: which `gh` commands each operation runs and how it reads their
@@ -714,6 +721,151 @@ describe('ghGitHub', () => {
     });
   });
 
+  describe('replyToThread', () => {
+    const replied = (state: unknown = 'SUBMITTED') => ({
+      data: {
+        addPullRequestReviewThreadReply: {
+          comment: {
+            fullDatabaseId: '9007199254741001',
+            url: 'https://github.com/acme/widgets/pull/7#discussion_r9007199254741001',
+            state,
+          },
+        },
+      },
+    });
+    const reply = (exec: Exec, dir: string) =>
+      ghGitHub(exec, join(tmp, dir)).replyToThread(repo(), 'PRRT_1', '@notes.md "quoted" 123');
+    const removed = (dir: string) =>
+      expect(existsSync(join(tmp, dir)) && readdirSync(join(tmp, dir))).toEqual([]);
+
+    it('replies in the thread with no review, through the request file, and reads back the id and url', async () => {
+      const { exec, calls, ops } = stubGraphql(() => replied());
+
+      expect(await reply(exec, 'reply')).toEqual({
+        id: '9007199254741001',
+        url: 'https://github.com/acme/widgets/pull/7#discussion_r9007199254741001',
+        pending: false,
+      });
+      expect(ops).toEqual([
+        {
+          op: 'ReplyToThread',
+          variables: {
+            input: { pullRequestReviewThreadId: 'PRRT_1', body: '@notes.md "quoted" 123' },
+          },
+        },
+      ]);
+      expect(calls.map((c) => c.cwd)).toEqual(['/dev/widgets']);
+      removed('reply');
+    });
+
+    it("says so when GitHub put the reply into the viewer's pending review", async () => {
+      const { exec } = stubGraphql(() => replied('PENDING'));
+      expect((await reply(exec, 'reply-pending')).pending).toBe(true);
+    });
+
+    it("reports GitHub's refusal with its message, else gh's stderr", async () => {
+      const refused = reply(
+        stubGraphql(() => graphqlFailure('Could not resolve to a node', 'Something else')).exec,
+        'reply-refused',
+      );
+      await expect(refused).rejects.toThrow(GhPostError);
+      await expect(refused).rejects.toThrow(/^Could not resolve to a node; Something else$/);
+
+      const stderrOnly = Object.assign(new Error('exit 1'), {
+        stdout: '',
+        stderr: 'error connecting to api.github.com\n',
+      });
+      const offline = reply(stubGraphql(() => stderrOnly).exec, 'reply-offline');
+      await expect(offline).rejects.toThrow(GhPostError);
+      await expect(offline).rejects.toThrow(/^error connecting to api.github.com$/);
+      removed('reply-refused');
+      removed('reply-offline');
+    });
+
+    // Once gh has run without failing (or was cut off), GitHub may have posted the reply: the
+    // caller must not offer to send it again as if it had been refused.
+    it('reports a reply it cannot confirm when gh ran but its answer cannot be read', async () => {
+      const unreadable: unknown[] = [
+        { data: { addPullRequestReviewThreadReply: { comment: null } } },
+        replied(null), // no state: not taken as published
+        { data: null },
+      ];
+      for (const [i, answer] of unreadable.entries()) {
+        const replying = reply(stubExec(() => answer).exec, `reply-unreadable-${i}`);
+        await expect(replying).rejects.toThrow(ReplyUnconfirmed);
+        await expect(replying).rejects.toThrow(/^Unexpected output from gh: /);
+      }
+      const notJson: Exec = async () => ({ stdout: 'Bad gateway', stderr: '' });
+      await expect(reply(notJson, 'reply-not-json')).rejects.toThrow(ReplyUnconfirmed);
+
+      const timedOut = reply(
+        stubGraphql(() => new Error('gh api timed out after 600 s')).exec,
+        'reply-timed-out',
+      );
+      await expect(timedOut).rejects.toThrow(ReplyUnconfirmed);
+      await expect(timedOut).rejects.toThrow(/^gh api timed out after 600 s$/);
+    });
+  });
+
+  describe('resolveThread', () => {
+    const resolvedAnswer = (thread: unknown) => ({
+      data: { resolveReviewThread: { thread } },
+    });
+    const resolve = (exec: Exec, dir: string) =>
+      ghGitHub(exec, join(tmp, dir)).resolveThread(repo(), 'PRRT_1');
+    const removed = (dir: string) =>
+      expect(existsSync(join(tmp, dir)) && readdirSync(join(tmp, dir))).toEqual([]);
+
+    it('resolves the thread through the request file', async () => {
+      const { exec, calls, ops } = stubGraphql(() => resolvedAnswer({ isResolved: true }));
+
+      await resolve(exec, 'resolve');
+      expect(ops).toEqual([{ op: 'ResolveThread', variables: { input: { threadId: 'PRRT_1' } } }]);
+      expect(calls.map((c) => c.cwd)).toEqual(['/dev/widgets']);
+      removed('resolve');
+    });
+
+    it("reports GitHub's refusal with its message, else gh's stderr", async () => {
+      const refused = resolve(
+        stubGraphql(() => graphqlFailure('Resource not accessible by integration', 'Other')).exec,
+        'resolve-refused',
+      );
+      await expect(refused).rejects.toThrow(GhPostError);
+      await expect(refused).rejects.toThrow(/^Resource not accessible by integration; Other$/);
+
+      const stderrOnly = Object.assign(new Error('exit 1'), {
+        stdout: '',
+        stderr: 'error connecting to api.github.com\n',
+      });
+      const offline = resolve(stubGraphql(() => stderrOnly).exec, 'resolve-offline');
+      await expect(offline).rejects.toThrow(GhPostError);
+      await expect(offline).rejects.toThrow(/^error connecting to api.github.com$/);
+      removed('resolve-refused');
+      removed('resolve-offline');
+    });
+
+    // Resolving again is harmless (ADR 0005), so an answer that doesn't show the thread resolved
+    // is a failure the user can retry, not a may-have-happened.
+    it('fails when the answer does not show the thread resolved', async () => {
+      const unconfirmed: unknown[] = [
+        resolvedAnswer(null),
+        resolvedAnswer({ isResolved: false }),
+        resolvedAnswer({}),
+        { data: null },
+      ];
+      for (const [i, answer] of unconfirmed.entries()) {
+        const resolving = resolve(stubExec(() => answer).exec, `resolve-unconfirmed-${i}`);
+        await expect(resolving).rejects.toThrow(GhPostError);
+      }
+      const timedOut = resolve(
+        stubGraphql(() => new Error('gh api timed out after 600 s')).exec,
+        'resolve-timed-out',
+      );
+      await expect(timedOut).rejects.toThrow(GhPostError);
+      await expect(timedOut).rejects.toThrow(/^gh api timed out after 600 s$/);
+    });
+  });
+
   it("learns the viewer's login from gh api user", async () => {
     const { exec, calls } = stubExec(() => ({ login: 'me', id: 1 }));
     expect(await ghGitHub(exec, tmp).viewer(repo())).toBe('me');
@@ -825,6 +977,29 @@ describe('withSlugCache', () => {
       owner: 'acme',
       name: 'widgets',
     });
+    db.close();
+  });
+
+  it('replies in and resolves a thread without resolving the slug: the node id is enough', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'review-boss-slug-'));
+    const db = openDb(home);
+    const comment = { fullDatabaseId: '1', url: 'u', state: 'SUBMITTED' };
+    const { exec, calls } = stubExec(() => ({
+      data: {
+        addPullRequestReviewThreadReply: { comment },
+        resolveReviewThread: { thread: { isResolved: true } },
+      },
+    }));
+    const gh = withSlugCache(db, ghGitHub(exec, home));
+    const noSlug = (): RepoRow => ({ id: 1, path: '/dev/widgets', owner: null, name: null });
+
+    await gh.replyToThread(noSlug(), 'PRRT_1', 'x');
+    await gh.resolveThread(noSlug(), 'PRRT_1');
+
+    expect(calls.map((c) => c.args.slice(0, 2))).toEqual([
+      ['api', 'graphql'],
+      ['api', 'graphql'],
+    ]);
     db.close();
   });
 });

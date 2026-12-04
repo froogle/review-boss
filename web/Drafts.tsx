@@ -47,15 +47,21 @@ export function draftCardIn(root: ParentNode, id: number): HTMLElement | undefin
 
 // Undecided suggestions first (blockers first), then your own drafts; decided suggestions are
 // folded away under "Decided (N)" (#41), and drafts already posted under "Posted (N)" (#20). The current draft (spec §9 selection sync) is
-// highlighted and scrolled into view whenever it changes.
-export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
+// highlighted and scrolled into view whenever it changes. `followUps`: the follow-ups its own
+// section shows (default all; the Drafts tab leaves out those listed on the Follow-ups tab, #80).
+// `count`: whether it shows the publish count (the tabs show it above themselves instead, #80).
+export function DraftQueue({
+  drafts,
+  followUps = drafts.followUps,
+  count = true,
+}: {
+  drafts: DraftsApi;
+  followUps?: Draft[];
+  count?: boolean;
+}): JSX.Element {
   const focus = useReviewFocus();
   const current = focus?.current ?? null;
   const { undecided, yours, decided, posted } = queueOrder(drafts.drafts);
-  // Follow-ups are posted too (#24), so they count with the drafts.
-  const counted = [...drafts.drafts, ...drafts.followUps];
-  const posting = postableCount(counted);
-  const words = useSessionWords();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (current === null || !panel.current) return;
@@ -80,10 +86,7 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
   return (
     <section ref={panel} className="panel">
       <h2>Drafts</h2>
-      <p className="muted">
-        {posting} of {counted.filter((d) => d.state !== 'posted').length} drafts will be{' '}
-        {words.published}
-      </p>
+      {count && <PublishCount drafts={drafts} />}
       {drafts.loadError !== null && (
         <p role="alert">Could not load the drafts: {drafts.loadError}</p>
       )}
@@ -96,12 +99,12 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
         {undecided.map(card)}
         {yours.map(card)}
       </ul>
-      {drafts.followUps.length > 0 && (
+      {followUps.length > 0 && (
         // Replies to pushback on your GitHub threads (#23): not on a diff line; posted as replies (#24).
-        <section aria-label={`Follow-ups (${drafts.followUps.length})`} className="stack">
-          <h3>Follow-ups ({drafts.followUps.length})</h3>
+        <section aria-label={`Follow-ups (${followUps.length})`} className="stack">
+          <h3>Follow-ups ({followUps.length})</h3>
           <ul aria-label="Follow-ups" className="rows review-cards">
-            {drafts.followUps.map((d) => (
+            {followUps.map((d) => (
               <FollowUpCard key={d.id} draft={d} drafts={drafts} />
             ))}
           </ul>
@@ -147,30 +150,66 @@ export function DraftQueue({ drafts }: { drafts: DraftsApi }): JSX.Element {
   );
 }
 
+// How many of the drafts will go out with the next review. Follow-ups are posted too (#24), so
+// they count with the drafts.
+export function PublishCount({ drafts }: { drafts: DraftsApi }): JSX.Element {
+  const counted = [...drafts.drafts, ...drafts.followUps];
+  const words = useSessionWords();
+  return (
+    <p className="muted">
+      {postableCount(counted)} of {counted.filter((d) => d.state !== 'posted').length} drafts will
+      be {words.published}
+    </p>
+  );
+}
+
 // A follow-up (#23): your reply to pushback on one of your GitHub threads, shown with the thread
 // (the reply it answers marked) and a link to it on GitHub. A comment on a whole file has no line.
-function FollowUpCard({ draft: d, drafts }: { draft: Draft; drafts: DraftsApi }): JSX.Element {
-  const t = d.thread;
+// `inThread`: shown under its thread (#80), which already gives the place, link and comments.
+export function FollowUpCard({
+  draft: d,
+  drafts,
+  inThread = false,
+}: {
+  draft: Draft;
+  drafts: DraftsApi;
+  inThread?: boolean;
+}): JSX.Element {
+  // Current in the Follow-ups tab's review focus (#83), marked like the queue's current draft.
+  const current = useReviewFocus()?.current === d.id;
   return (
-    <li data-draft-id={d.id} className={`review-card accent-left draft-${d.state}`}>
+    <li
+      data-draft-id={d.id}
+      tabIndex={-1}
+      aria-current={current || undefined}
+      className={`review-card accent-left draft-${d.state}${current ? ' current' : ''}`}
+    >
       <ReviewCardHead
         badge={<span className="badge origin-follow-up">Follow-up</span>}
         title={splitTitle(d.body).title}
         state={d.state}
       />
-      <div className="review-card-meta">
-        <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
-        <span className="muted">{d.agentName ?? 'agent'}</span>
-        {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
-        {t && !t.missing && (
-          <a href={t.url} target="_blank" rel="noopener noreferrer">
-            View thread on GitHub
-          </a>
-        )}
-      </div>
-      <FollowUpThreadComments thread={t} />
+      {!inThread && <FollowUpMeta draft={d} />}
+      {!inThread && <FollowUpThreadComments thread={d.thread} />}
       <DraftControls draft={d} drafts={drafts} />
     </li>
+  );
+}
+
+// Where a follow-up goes, who wrote it, and its thread on GitHub.
+function FollowUpMeta({ draft: d }: { draft: Draft }) {
+  const t = d.thread;
+  return (
+    <div className="review-card-meta">
+      <span>{t && !t.missing && t.fileLevel ? `${d.file} (whole file)` : where(d.file, d)}</span>
+      <span className="muted">{d.agentName ?? 'agent'}</span>
+      {t && !t.missing && t.resolved && <span className="badge">resolved</span>}
+      {t && !t.missing && (
+        <a href={t.url} target="_blank" rel="noopener noreferrer">
+          View thread on GitHub
+        </a>
+      )}
+    </div>
   );
 }
 

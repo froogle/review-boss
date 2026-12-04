@@ -4,6 +4,7 @@ import {
   type GhReviewThread,
   type GhThreadComment,
   type GitHub,
+  type PostedReply,
   type PostedReviewIds,
   type PrFilters,
   type PrSummary,
@@ -25,6 +26,9 @@ export interface FakeGitHub extends GitHub {
   // Answers postReview (default: a new review id + URL, and a new id for each thread's comment and each reply),
   // or throws to make it fail.
   postResult: (number: number, review: ReviewPayload) => PostedReviewIds;
+  // Whether replyToThread's replies go into the viewer's pending review (default false: published).
+  // A pending reply is not added to its thread: GitHub hides it from everyone else.
+  replyPending: boolean;
   // Makes the next calls of `op` fail with this error (until the key is deleted).
   fail: Partial<Record<keyof GitHub, Error>>;
 }
@@ -83,6 +87,8 @@ export const fakeComment = (
 export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): FakeGitHub {
   const [owner, name] = (opts.slug ?? 'acme/widgets').split('/', 2);
   let nextCommentId = 2000;
+  // A reply is newer than every fixture comment (minute 0-59 of 10:00), so it sorts last.
+  let nextReplyMinute = 0;
   const gh: FakeGitHub = {
     prs: new Map((opts.prs ?? [fakePr()]).map((p) => [p.number, p])),
     issues: new Map(),
@@ -91,6 +97,7 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     viewerLogin: 'me',
     calls: [],
     fail: {},
+    replyPending: false,
     postResult: (n, review) => ({
       id: String(1000 + gh.posted.length),
       url: `https://github.com/${owner}/${name}/pull/${n}#pullrequestreview-${1000 + gh.posted.length}`,
@@ -145,6 +152,29 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
       } catch (e) {
         throw new GhPostError(errorMessage(e));
       }
+    },
+    async replyToThread(repo: RepoRow, threadNodeId: string, body: string): Promise<PostedReply> {
+      record('replyToThread', [repo.path, threadNodeId, body]);
+      for (const [number, threads] of gh.threads) {
+        const thread = threads.find((t) => t.nodeId === threadNodeId);
+        if (!thread) continue;
+        const id = String(nextCommentId++);
+        const url = `https://github.com/${owner}/${name}/pull/${number}#discussion_r${id}`;
+        const createdAt = `2026-11-27T11:${String(nextReplyMinute++).padStart(2, '0')}:00Z`;
+        if (!gh.replyPending)
+          thread.comments.push({ id, author: gh.viewerLogin, body, createdAt, url });
+        return { id, url, pending: gh.replyPending };
+      }
+      throw new GhPostError(`Could not resolve to a node with the global id of '${threadNodeId}'`);
+    },
+    async resolveThread(repo: RepoRow, threadNodeId: string) {
+      record('resolveThread', [repo.path, threadNodeId]);
+      const thread = [...gh.threads.values()].flat().find((t) => t.nodeId === threadNodeId);
+      if (!thread)
+        throw new GhPostError(
+          `Could not resolve to a node with the global id of '${threadNodeId}'`,
+        );
+      thread.resolved = true;
     },
   };
   function record(op: keyof GitHub, args: unknown[]) {

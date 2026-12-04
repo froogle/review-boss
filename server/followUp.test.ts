@@ -9,7 +9,7 @@ import type { SpawnAgent } from './agents/spawn';
 import { buildApp } from './app';
 import { openDb } from './db';
 import type { DraftView } from './drafts';
-import type { GhReviewThread, GhThreadComment } from './github';
+import { GhPostError, type GhReviewThread, type GhThreadComment } from './github';
 import type { ReviewPreview } from './posting';
 import type { AgentRun } from './review/storedRuns';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
@@ -548,6 +548,127 @@ describe('pushback and the follow-up agent', () => {
       expect(res.json<DraftView>()).toMatchObject({ ...change, thread: { answering: '102' } });
     }
     await app.close();
+  });
+
+  // Comment (#81): a reply posted straight away, outside a review.
+  const comment81 = async (app: App, id: number, body: string) => {
+    await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/reply`,
+      payload: { body },
+    });
+    expect(res.statusCode).toBe(200);
+  };
+
+  it('clears the pushback when you reply with Comment: the next review has nothing to answer', async () => {
+    const { app, session, followUpPrompts } = await openSession();
+
+    await comment81(app, session.id, 'Because it clashes with `x` in utils.');
+    await runReview(app, session.id);
+
+    expect(followUpPrompts).toEqual([]);
+    expect(await followUpsOf(app, session.id)).toEqual([]);
+    await app.close();
+  });
+
+  it("leaves the thread's follow-up draft alone when you reply with Comment", async () => {
+    const { app, session } = await openSession();
+    await runReview(app, session.id);
+    const [d] = await followUpsOf(app, session.id);
+    if (!d) throw new Error('expected a follow-up');
+    await patch(app, session.id, d.id, { state: 'accepted' });
+
+    await comment81(app, session.id, 'Also: see utils.');
+
+    const [after] = await followUpsOf(app, session.id);
+    const { thread: _before, ...unchanged } = { ...d, state: 'accepted' };
+    expect(after).toMatchObject(unchanged);
+    await app.close();
+  });
+
+  // Resolve (#82): resolving discards the thread's unposted follow-ups, in every session of it.
+  describe('resolving a thread', () => {
+    const other = () =>
+      fakeThread('PRRT_2', [
+        comment('201', 'me', 'Add a test.'),
+        comment('202', 'octocat', 'Not needed.', 1),
+      ]);
+    // Copies a follow-up draft as a new row with another state (and session).
+    function copyDraft(id: number, state: string, sessionId?: number) {
+      const db = openDb(home);
+      db.exec(`CREATE TEMP TABLE copy AS SELECT * FROM drafts WHERE id = ${id}`);
+      db.prepare(
+        `UPDATE copy SET id = (SELECT max(id) + 1 FROM drafts), state = ?,
+           github_comment_id = CASE WHEN ? = 'posted' THEN 999 END,
+           session_id = coalesce(?, session_id)`,
+      ).run(state, state, sessionId ?? null);
+      db.exec('INSERT INTO drafts SELECT * FROM copy; DROP TABLE copy');
+      db.close();
+    }
+    // An earlier, closed session of the same PR.
+    function closedSession(id: number): number {
+      const db = openDb(home);
+      db.exec(`CREATE TEMP TABLE copy AS SELECT * FROM sessions WHERE id = ${id}`);
+      db.exec(`UPDATE copy SET id = id + 1000, status = 'closed'`);
+      db.exec('INSERT INTO sessions SELECT * FROM copy; DROP TABLE copy');
+      db.close();
+      return id + 1000;
+    }
+    const followUpStates = () => {
+      const db = openDb(home);
+      const rows = db
+        .prepare(
+          `SELECT follow_up_thread_id AS thread, session_id AS session, state FROM drafts
+           WHERE follow_up_thread_id IS NOT NULL ORDER BY id`,
+        )
+        .all();
+      db.close();
+      return rows;
+    };
+    // PRRT_1 has follow-ups suggested, accepted, posted and accepted in a closed session;
+    // PRRT_2 has one suggested.
+    async function withFollowUps() {
+      const opened = await openSession({ threads: [pushedBack(), other()] });
+      const { app, session } = opened;
+      await runReview(app, session.id);
+      const ds = await followUpsOf(app, session.id);
+      const first = ds.find((d) => d.followUp?.threadNodeId === 'PRRT_1');
+      if (!first || ds.length !== 2) throw new Error('expected a follow-up on each thread');
+      copyDraft(first.id, 'accepted');
+      copyDraft(first.id, 'posted');
+      copyDraft(first.id, 'accepted', closedSession(session.id));
+      return opened;
+    }
+    const resolve = (app: App, id: number) =>
+      app.inject({ method: 'POST', url: `/api/sessions/${id}/threads/PRRT_1/resolve` });
+
+    it("discards the thread's suggested and accepted follow-ups, in every session, and nothing else", async () => {
+      const { app, session } = await withFollowUps();
+      const s = session.id;
+
+      expect((await resolve(app, s)).statusCode).toBe(200);
+
+      expect(followUpStates()).toEqual([
+        { thread: 'PRRT_1', session: s, state: 'discarded' },
+        { thread: 'PRRT_2', session: s, state: 'suggested' },
+        { thread: 'PRRT_1', session: s, state: 'discarded' },
+        { thread: 'PRRT_1', session: s, state: 'posted' },
+        { thread: 'PRRT_1', session: s + 1000, state: 'discarded' },
+      ]);
+      await app.close();
+    });
+
+    it('discards nothing when GitHub refuses to resolve', async () => {
+      const { app, github, session } = await withFollowUps();
+      const before = followUpStates();
+      github.fail.resolveThread = new GhPostError('Resource not accessible by integration');
+
+      expect((await resolve(app, session.id)).statusCode).toBe(502);
+
+      expect(followUpStates()).toEqual(before);
+      await app.close();
+    });
   });
 
   it('never makes a follow-up stale when the head moves', async () => {

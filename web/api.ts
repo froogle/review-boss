@@ -32,7 +32,7 @@ export type {
   SessionEvent,
   StoredEntry,
 } from '../server/review/storedRuns';
-export type { ReviewThread } from '../server/reviewThreads';
+export type { ReviewThread, ReviewThreadList, ThreadReplyResult } from '../server/reviewThreads';
 export type { SessionConfig } from '../server/routes/agents';
 export type { RebaseResult, RebaseState, Session, SessionStep } from '../server/session';
 
