@@ -11,7 +11,13 @@ import type { DraftView } from './drafts';
 import { type Exec, exec as realExec } from './exec';
 import { isJsonObject, parseJson } from './json';
 import type { AgentRun, StoredEntry } from './review/storedRuns';
-import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
+import {
+  fakeClaude,
+  type FakeScript,
+  loadTranscript,
+  withResult,
+  withUsage,
+} from './testing/fakeClaude';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
 import { createSessionAndWait, makeFixtureRepo, runGit } from './testing/fixtures';
 
@@ -110,10 +116,9 @@ async function openMatchingSession(judge: Judge, ...scripts: FakeScript[]) {
       duplicates === null
         ? { events: [], stderr: 'matcher crashed', exitCode: 1 }
         : {
-            events: withResult(sample, {
+            // Its own usage, so a test can tell it from the reviewer's.
+            events: withResult(withUsage(sample, { input_tokens: 100, output_tokens: 10 }), {
               structured_output: { duplicates },
-              // Its own usage, so a test can tell it from the reviewer's.
-              usage: { input_tokens: 100, output_tokens: 10 },
               total_cost_usd: 0.001,
             }),
           };
@@ -175,6 +180,11 @@ describe('starting a review', () => {
       status: 'done',
       verdict: 'blocker',
       inputTokens: 22_654 + 100,
+      // The split and turns (#88): the reviewer's 2 API messages plus the matcher's 1.
+      freshInputTokens: 4 + 100,
+      cacheReadTokens: 16_273,
+      cacheCreationTokens: 6377,
+      numTurns: 2 + 1,
       outputTokens: 2034 + 10,
       costUsd: 0.00245553 + 0.001,
       summary: expect.stringContaining('SQL') as unknown,

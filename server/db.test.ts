@@ -115,10 +115,13 @@ const REVIEW_COMMENTS_BEFORE_THREADS = `
 
 // How many migrations came after a ticket's: rewinding user_version by it re-runs that ticket's
 // migration and every later one (each later one needs its table as it was, too).
-const AFTER_22 = 4; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols
-const AFTER_23 = 2; // #42: node_chats; #69: explanations.symbols
-// Rewinding past #42 and #69 re-creates node_chats and re-adds explanations.symbols, so both go first.
-const BEFORE_LATER = 'DROP TABLE node_chats; ALTER TABLE explanations DROP COLUMN symbols;';
+const AFTER_22 = 5; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols; #88: agent_runs split
+const AFTER_23 = 3; // #42: node_chats; #69: explanations.symbols; #88: agent_runs split
+// Rewinding past #42, #69 and #88 re-creates node_chats and re-adds explanations.symbols and the
+// agent_runs split columns, so they go first.
+const BEFORE_LATER = `DROP TABLE node_chats; ALTER TABLE explanations DROP COLUMN symbols;
+  ALTER TABLE agent_runs DROP COLUMN fresh_input_tokens; ALTER TABLE agent_runs DROP COLUMN cache_read_tokens;
+  ALTER TABLE agent_runs DROP COLUMN cache_creation_tokens; ALTER TABLE agent_runs DROP COLUMN num_turns;`;
 
 // Comment and thread ids beyond 2^53 compared as text, so no precision is lost on the way.
 const draftRows = (d: Db) =>
@@ -368,6 +371,44 @@ describe('migrations', () => {
         ],
       },
     ]);
+    migrated.close();
+  });
+});
+
+describe('agent run token split (#88)', () => {
+  const SPLIT = ['fresh_input_tokens', 'cache_read_tokens', 'cache_creation_tokens', 'num_turns'];
+
+  it('adds the split and turn columns, nullable without a default, and leaves earlier runs null', () => {
+    const db = openDb(home);
+    const columns = db
+      .prepare<[], { name: string; type: string; notnull: number; dflt_value: unknown }>(
+        'PRAGMA table_info(agent_runs)',
+      )
+      .all()
+      .filter((c) => SPLIT.includes(c.name))
+      .map(({ name, type, notnull, dflt_value }) => ({ name, type, notnull, dflt_value }));
+    expect(columns).toEqual(
+      SPLIT.map((name) => ({ name, type: 'INTEGER', notnull: 0, dflt_value: null })),
+    );
+
+    // A run stored before #88 keeps its tokens; its split is NULL (no backfill).
+    const version = Number(db.pragma('user_version', { simple: true }));
+    db.exec(SPLIT.map((c) => `ALTER TABLE agent_runs DROP COLUMN ${c};`).join(' ') + SEED);
+    db.exec('UPDATE agent_runs SET input_tokens = 500 WHERE id = 1');
+    db.pragma(`user_version = ${version - 1}`);
+    db.close();
+    const migrated = openDb(home);
+    expect(
+      migrated
+        .prepare(`SELECT input_tokens AS input, ${SPLIT.join(', ')} FROM agent_runs WHERE id = 1`)
+        .get(),
+    ).toEqual({
+      input: 500,
+      fresh_input_tokens: null,
+      cache_read_tokens: null,
+      cache_creation_tokens: null,
+      num_turns: null,
+    });
     migrated.close();
   });
 });

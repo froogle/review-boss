@@ -1,4 +1,5 @@
-import { writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import type { SpawnAgent } from '../agents/spawn';
@@ -241,4 +242,14 @@ class FakeHcServer implements FakeHc {
   openStreams(): number {
     return this.streams.size;
   }
+}
+
+// Appends `lines` to the session log interactive claude keeps under `home` for session `sessionId`
+// (the session log is found by its name in any project dir); returns its path.
+export function writeSessionLog(home: string, sessionId: string, lines: object[]): string {
+  const dir = join(home, '.claude', 'projects', '-work-pr-1');
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${sessionId}.jsonl`);
+  appendFileSync(path, lines.map((l) => JSON.stringify(l) + '\n').join(''));
+  return path;
 }

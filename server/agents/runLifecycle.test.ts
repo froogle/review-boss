@@ -17,7 +17,15 @@ const spec: AgentSpec = {
   readOutput: (output) => ({ output }),
 };
 const input = { cwd: '/work', prompt: '' };
-const usage = { inputTokens: 1, outputTokens: 2, costUsd: null };
+const usage = {
+  inputTokens: 1,
+  freshInputTokens: 1,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
+  outputTokens: 2,
+  numTurns: 1,
+  costUsd: null,
+};
 
 async function collect(events: AsyncIterable<AgentEvent>) {
   const out: AgentEvent[] = [];

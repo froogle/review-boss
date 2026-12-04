@@ -9,7 +9,7 @@ import { buildApp } from './app';
 import { parseJson } from './json';
 import type { AgentRun } from './review/storedRuns';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { type FakeHc, fakeHc, type HcRun } from './testing/fakeHc';
+import { type FakeHc, fakeHc, type HcRun, writeSessionLog } from './testing/fakeHc';
 import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
 
 // The hc backend wired into the app (spec §6.8): runs go through hc terminals named
@@ -47,6 +47,7 @@ async function open(
   withTerminals = true,
   runnerFallback?: string,
   repo = repoPath,
+  userHome = '/home/user',
 ) {
   const hc = fakeHc(onRun);
   const opened: string[] = [];
@@ -57,7 +58,7 @@ async function open(
     runner: createHcRunner({
       exec: hc.exec,
       spawn: hc.spawn,
-      userHome: '/home/user',
+      userHome,
       runsDir: join(home, 'runs'),
     }),
     ...(withTerminals && {
@@ -111,6 +112,46 @@ describe('hc backend in the app', () => {
     expect(call[call.indexOf('--name') + 1]).toMatch(/^review-7-security-[0-9a-f]{6}$/);
     expect(call).toEqual(expect.arrayContaining(['--label', 'pr=7']));
     expect(call[call.indexOf('--cwd') + 1]).toBe(session.worktreePath);
+    await app.close();
+  });
+
+  it("stores the input split and turns from claude's session log, and no cost", async () => {
+    const userHome = join(tmp, 'user');
+    const usage = (fresh: number, read: number, write: number, output: number) => ({
+      input_tokens: fresh,
+      cache_read_input_tokens: read,
+      cache_creation_input_tokens: write,
+      output_tokens: output,
+    });
+    const assistant = (id: string, u: object) => ({ type: 'assistant', message: { id, usage: u } });
+    const { app, session } = await open(
+      (run) => {
+        run.status('working');
+        // m1 repeats its usage per content block: one turn.
+        writeSessionLog(userHome, run.sessionId, [
+          assistant('m1', usage(2, 100, 10, 40)),
+          assistant('m1', usage(2, 100, 10, 40)),
+          assistant('m2', usage(3, 200, 20, 8)),
+        ]);
+        run.writeFindings(result);
+        run.status('done');
+      },
+      true,
+      undefined,
+      repoPath,
+      userHome,
+    );
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    const [run] = await waitFor(app, session.id, 'done');
+    expect(run).toMatchObject({
+      inputTokens: 5 + 300 + 30,
+      freshInputTokens: 5,
+      cacheReadTokens: 300,
+      cacheCreationTokens: 30,
+      outputTokens: 48,
+      numTurns: 2,
+      costUsd: null,
+    });
     await app.close();
   });
 

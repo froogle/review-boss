@@ -1,5 +1,4 @@
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,7 +19,7 @@ import { CARTOGRAPHER, cartographerSpec } from '../review/cartographer';
 import { expandSpec } from '../review/expand';
 import { REVIEWERS, reviewerSpec } from '../review/reviewers';
 import { loadFixtureSchema } from '../testing/fakeClaude';
-import { type FakeHc, fakeHc, type HcRun } from '../testing/fakeHc';
+import { type FakeHc, fakeHc, type HcRun, writeSessionLog } from '../testing/fakeHc';
 import { createHcRunner, recoverHcRuns } from './hcRunner';
 import type { AgentEvent, AgentSpec } from './runner';
 
@@ -767,15 +766,8 @@ describe('hc AgentRunner', () => {
   });
 
   describe("claude's session log", () => {
-    const log = (home: string, run: HcRun, lines: object[]) => {
-      const dir = join(home, '.claude', 'projects', '-work-pr-1');
-      mkdirSync(dir, { recursive: true });
-      appendFileSync(
-        join(dir, `${run.sessionId}.jsonl`),
-        lines.map((l) => JSON.stringify(l) + '\n').join(''),
-      );
-      return join(dir, `${run.sessionId}.jsonl`);
-    };
+    const log = (home: string, run: HcRun, lines: object[]) =>
+      writeSessionLog(home, run.sessionId, lines);
     const usage = {
       input_tokens: 2,
       cache_read_input_tokens: 100,
@@ -864,7 +856,15 @@ describe('hc AgentRunner', () => {
       ]);
       // Usage repeats per content block of one message: counted once per message id.
       expect(events.find((e) => e.type === 'result')).toMatchObject({
-        usage: { inputTokens: 224, outputTokens: 48, costUsd: null },
+        usage: {
+          inputTokens: 224,
+          freshInputTokens: 4,
+          cacheReadTokens: 200,
+          cacheCreationTokens: 20,
+          outputTokens: 48,
+          numTurns: 2,
+          costUsd: null,
+        },
         model: 'claude-haiku-5-5',
       });
       await new Promise((r) => setTimeout(r, 20));

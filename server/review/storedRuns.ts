@@ -25,6 +25,12 @@ export interface AgentRun {
   startedAt: string;
   finishedAt: string | null;
   inputTokens: number;
+  // The input split and turns (API messages, #88); null for a run stored before #88 or with no
+  // usage yet.
+  freshInputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheCreationTokens: number | null;
+  numTurns: number | null;
   outputTokens: number;
   costUsd: number | null;
   summary: string | null;
@@ -98,7 +104,9 @@ export function readRun(
       }
     >(
       `SELECT id, session_id AS sessionId, agent_key AS agentKey, model, status, started_at AS startedAt,
-         step, finished_at AS finishedAt, input_tokens AS inputTokens, output_tokens AS outputTokens, cost_usd AS costUsd,
+         step, finished_at AS finishedAt, input_tokens AS inputTokens,
+         fresh_input_tokens AS freshInputTokens, cache_read_tokens AS cacheReadTokens,
+         cache_creation_tokens AS cacheCreationTokens, num_turns AS numTurns, output_tokens AS outputTokens, cost_usd AS costUsd,
          summary, error, extra_instructions AS extraInstructions, raw_result AS rawResult, agent_name AS agentName,
          rules_sent AS rulesSent FROM agent_runs WHERE id = ?`,
     )

@@ -41,8 +41,12 @@ export interface AgentInput {
 }
 
 export interface Usage {
-  inputTokens: number; // includes cache reads/writes
+  inputTokens: number; // fresh + cache read + cache write
+  freshInputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
   outputTokens: number;
+  numTurns: number; // API messages (distinct message ids)
   costUsd: number | null; // null while running (no live cost in the stream)
 }
 

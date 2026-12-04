@@ -323,6 +323,12 @@ const migrations: string[] = [
    )`,
   // #69: explain symbols (JSON array) of a cached explanation; NULL = cached before #69, a cache miss.
   `ALTER TABLE explanations ADD COLUMN symbols TEXT`,
+  // #88: a run's input split (fresh, cache read, cache write) and turns (API messages); NULL =
+  // stored before #88, or no usage yet.
+  `ALTER TABLE agent_runs ADD COLUMN fresh_input_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN cache_read_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN cache_creation_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN num_turns INTEGER;`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;
