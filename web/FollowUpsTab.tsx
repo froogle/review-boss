@@ -1,6 +1,13 @@
 import { type JSX, useState } from 'react';
 
-import type { Draft, ReviewThread, ReviewThreadList } from './api';
+import { errorMessage } from '../shared/errors';
+import {
+  type Draft,
+  postJson,
+  type ReviewThread,
+  type ReviewThreadList,
+  type ThreadReplyResult,
+} from './api';
 import { type DraftsApi, where } from './draftQueue';
 import { DraftQueue, FollowUpCard, PublishCount } from './Drafts';
 import { FollowUpThreadComments } from './ReviewThreadView';
@@ -10,15 +17,23 @@ import { FollowUpThreadComments } from './ReviewThreadView';
 export const hasFollowUpsTab = (list: ReviewThreadList | null): list is ReviewThreadList =>
   list !== null && (list.toAnswer.length > 0 || list.error !== null);
 
+// What a thread needs to post a reply (#81): the session, and where the refetched list goes.
+interface ThreadActions {
+  sessionId: number;
+  onThreads: (list: ReviewThreadList) => void;
+}
+
 // The drafts panel's two tabs (#80), under the publish count, which stays in view on both. Drafts
 // is today's queue without the follow-ups whose thread is listed; those show under their thread on
 // the Follow-ups tab.
 export function DraftsTabs({
   drafts,
   list,
+  actions,
 }: {
   drafts: DraftsApi;
   list: ReviewThreadList;
+  actions: ThreadActions;
 }): JSX.Element {
   const [tab, setTab] = useState<'drafts' | 'follow-ups'>('drafts');
   const listed = new Set(list.toAnswer.map((t) => t.nodeId));
@@ -47,15 +62,23 @@ export function DraftsTabs({
         {tab === 'drafts' ? (
           <DraftQueue drafts={drafts} followUps={unlisted} count={false} />
         ) : (
-          <FollowUps drafts={drafts} list={list} />
+          <FollowUps drafts={drafts} list={list} actions={actions} />
         )}
       </div>
     </>
   );
 }
 
-// The threads to answer, read-only, each with its follow-up drafts.
-function FollowUps({ drafts, list }: { drafts: DraftsApi; list: ReviewThreadList }) {
+// The threads to answer, each with its follow-up drafts and a box to reply in.
+function FollowUps({
+  drafts,
+  list,
+  actions,
+}: {
+  drafts: DraftsApi;
+  list: ReviewThreadList;
+  actions: ThreadActions;
+}) {
   return (
     <section className="panel">
       <h2>Follow-ups</h2>
@@ -69,6 +92,7 @@ function FollowUps({ drafts, list }: { drafts: DraftsApi; list: ReviewThreadList
             thread={t}
             followUps={drafts.followUps.filter((d) => d.followUp?.threadNodeId === t.nodeId)}
             drafts={drafts}
+            actions={actions}
           />
         ))}
       </ul>
@@ -80,10 +104,12 @@ function ThreadToAnswer({
   thread: t,
   followUps,
   drafts,
+  actions,
 }: {
   thread: ReviewThread;
   followUps: Draft[];
   drafts: DraftsApi;
+  actions: ThreadActions;
 }) {
   const root = t.comments[0];
   if (!root) throw new Error(`Review thread ${t.id} has no comments`);
@@ -120,6 +146,50 @@ function ThreadToAnswer({
           ))}
         </ul>
       )}
+      <ReplyBox
+        url={`/api/sessions/${actions.sessionId}/threads/${encodeURIComponent(t.nodeId ?? '')}/reply`}
+        onReplied={(list) => {
+          actions.onThreads(list);
+          drafts.reload();
+        }}
+      />
     </li>
+  );
+}
+
+// An empty box to reply in the thread straight away (#81), separate from any follow-up draft. A
+// reply that posted clears the box, with the server's warning if it isn't published; one that
+// failed keeps the text and shows why.
+function ReplyBox({
+  url,
+  onReplied,
+}: {
+  url: string;
+  onReplied: (list: ReviewThreadList) => void;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function comment() {
+    setBusy(true);
+    try {
+      const result = await postJson<ThreadReplyResult>(url, { body: text });
+      setText('');
+      setError(result.warning);
+      onReplied(result);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <textarea aria-label="Your reply" value={text} onChange={(e) => setText(e.target.value)} />
+      <button type="button" disabled={busy || text.trim() === ''} onClick={() => void comment()}>
+        Comment
+      </button>
+      {error !== null && <p role="alert">{error}</p>}
+    </div>
   );
 }

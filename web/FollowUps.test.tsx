@@ -8,6 +8,7 @@ import {
   type ReviewThread,
   type ReviewThreadList,
   type Session,
+  type ThreadReplyResult,
 } from './api';
 import { SessionView } from './SessionView';
 
@@ -118,10 +119,16 @@ const followUp = (id: number, t: ReviewThread, body: string): Draft =>
     },
   });
 
-// A fake server: the drafts (PATCH applies) and the review-threads list as given.
-function stubApi(drafts: Draft[], list: ReviewThreadList | null) {
+// A fake server: the drafts (PATCH applies), the review-threads list as given, and `reply`'s answer
+// to a Comment (#81).
+function stubApi(
+  drafts: Draft[],
+  list: ReviewThreadList | null,
+  reply: () => Response = () => new Response('not found', { status: 404 }),
+) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/sessions/1/files') return Response.json([]);
+    if (/^\/api\/sessions\/1\/threads\/[^/]+\/reply$/.test(url)) return reply();
     if (url === '/api/sessions/1/review-threads' && list) return Response.json(list);
     const method = init?.method ?? 'GET';
     if (url === '/api/sessions/1/drafts' && method === 'GET') return Response.json(drafts);
@@ -264,5 +271,89 @@ describe('Follow-ups tab (#80)', () => {
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/sessions/1/review-threads')).toBe(
       false,
     );
+  });
+});
+
+describe('Comment on a thread to answer (#81)', () => {
+  const a = thread('PRRT_a', '10');
+  // `a` after the reply: the new comment is the viewer's.
+  const answered: ReviewThread = { ...a, comments: [...a.comments, comment('12', 'me', 'Done.')] };
+  const replied = (warning: string | null = null): ThreadReplyResult => ({
+    ...listOf([answered]),
+    warning,
+  });
+
+  async function openThread(reply: () => Response) {
+    const fetchMock = stubApi([], listOf([a]), reply);
+    render(<SessionView session={prSession} onClosed={() => {}} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Follow-ups (1)' }));
+    const item = within(screen.getByRole('list', { name: 'Threads to answer' })).getByRole(
+      'listitem',
+      { name: /^Thread / },
+    );
+    return {
+      fetchMock,
+      item,
+      box: within(item).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your reply' }),
+      button: within(item).getByRole<HTMLButtonElement>('button', { name: 'Comment' }),
+    };
+  }
+
+  it('starts with an empty box and Comment disabled until there is text', async () => {
+    const { box, button } = await openThread(() => Response.json(replied()));
+    expect(box.value).toBe('');
+    expect(button.disabled).toBe(true);
+    await userEvent.type(box, ' '.repeat(3));
+    expect(button.disabled).toBe(true);
+    await userEvent.type(box, 'Done.');
+    expect(button.disabled).toBe(false);
+  });
+
+  it('posts the text as typed, then clears the box and shows the new thread list', async () => {
+    const { fetchMock, box, button } = await openThread(() => Response.json(replied()));
+    await userEvent.type(box, ' Done.');
+    const draftLoads = () =>
+      fetchMock.mock.calls.filter(([url]) => url === '/api/sessions/1/drafts').length;
+    const loadsBefore = draftLoads();
+
+    await userEvent.click(button);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/sessions/1/threads/PRRT_a/reply',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ body: ' Done.' }) }),
+    );
+    const item = await screen.findByRole('listitem', { name: /^Thread / });
+    await within(item).findByText('Done.');
+    expect(
+      within(item).getByRole<HTMLTextAreaElement>('textbox', { name: 'Your reply' }).value,
+    ).toBe('');
+    expect(within(item).queryByRole('alert')).toBeNull();
+    expect(draftLoads()).toBeGreaterThan(loadsBefore);
+  });
+
+  it('shows the error on the thread and keeps the text when the reply fails', async () => {
+    const { item, box, button } = await openThread(() =>
+      Response.json({ error: 'GitHub did not post the reply: Not allowed' }, { status: 502 }),
+    );
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(button);
+
+    expect((await within(item).findByRole('alert')).textContent).toContain(
+      'GitHub did not post the reply: Not allowed',
+    );
+    expect(box.value).toBe('Done.');
+    expect(button.disabled).toBe(false);
+  });
+
+  it('clears the box and shows the warning on the thread when the reply exists but is not published', async () => {
+    const warning = 'Your reply went into your pending review on GitHub.';
+    const { item, box, button } = await openThread(() => Response.json(replied(warning)));
+    await userEvent.type(box, 'Done.');
+
+    await userEvent.click(button);
+
+    expect((await within(item).findByRole('alert')).textContent).toContain(warning);
+    expect(box.value).toBe('');
   });
 });

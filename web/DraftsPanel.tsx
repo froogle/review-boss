@@ -19,12 +19,14 @@ export function DraftsPanel({
   drafts,
   focus,
   threads,
+  onThreads,
 }: {
   panelRef: RefObject<HTMLElement | null>;
   session: Session;
   drafts: DraftsApi;
   focus: ReviewFocus;
   threads: ReviewThreadList | null;
+  onThreads: (list: ReviewThreadList) => void; // a thread action's refetched list (#81)
 }): JSX.Element {
   // With focus in the drafts panel (not typing): j / k next / previous draft, a / d accept /
   // discard the current one (through its own buttons, so the spinner and errors show) (#41).
@@ -51,7 +53,11 @@ export function DraftsPanel({
     <aside ref={panelRef} className="session-drafts" aria-label="Drafts" onKeyDown={onDraftsKey}>
       <div className="session-drafts-body">
         {hasFollowUpsTab(threads) ? (
-          <DraftsTabs drafts={drafts} list={threads} />
+          <DraftsTabs
+            drafts={drafts}
+            list={threads}
+            actions={{ sessionId: session.id, onThreads }}
+          />
         ) : (
           <DraftQueue drafts={drafts} />
         )}

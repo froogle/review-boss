@@ -35,6 +35,13 @@ export interface ReviewThreadList {
   error: string | null;
 }
 
+// What the reply route returns (#81): the thread list fetched again, as the review-threads route
+// returns it, and a warning when the reply exists but isn't what the user expects (it went into
+// their pending review, or GitHub's answer could not be read), so it mustn't be sent again.
+export interface ThreadReplyResult extends ReviewThreadList {
+  warning: string | null;
+}
+
 // Replaces the session's stored threads with GitHub's current ones and returns them.
 export async function syncReviewThreads(
   deps: { db: Db; github: GitHub },

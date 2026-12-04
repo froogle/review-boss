@@ -55,7 +55,7 @@ function SessionLayout({ session: initial, onClosed, onSession, settings }: Sess
     setSession(s);
     onSession?.(s);
   });
-  const { files, filesError, threadList } = useChangedFiles(session);
+  const { files, filesError, threadList, setThreadList } = useChangedFiles(session);
   const threads = threadList?.threads ?? NO_THREADS;
   const drafts = useDrafts(session.id);
   const focus = useReviewFocusState(drafts, files);
@@ -130,6 +130,7 @@ function SessionLayout({ session: initial, onClosed, onSession, settings }: Sess
                 drafts={drafts}
                 focus={focus}
                 threads={threadList}
+                onThreads={setThreadList}
               />
             )}
           </div>
@@ -246,7 +247,7 @@ function useReloadOnNewHead(headSha: string, reloadDrafts: () => void, open: Rev
 const NO_THREADS: ReviewThread[] = [];
 
 // The session's changed files and, for a PR, its GitHub review threads (null until loaded, or if
-// they can't be); reloaded when the head moves.
+// they can't be); reloaded when the head moves, and replaced by a thread action's list (#81).
 function useChangedFiles(session: Session) {
   const [files, setFiles] = useState<ChangedFile[] | null>(null);
   const [filesError, setFilesError] = useState<string | null>(null);
@@ -265,5 +266,5 @@ function useChangedFiles(session: Session) {
         () => setThreadList(null),
       );
   }, [session.id, session.headSha, session.kind]);
-  return { files, filesError, threadList };
+  return { files, filesError, threadList, setThreadList };
 }

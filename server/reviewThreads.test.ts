@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from './app';
 import { openDb } from './db';
-import type { GhReviewThread } from './github';
-import { getReviewThreads, type ReviewThreadList } from './reviewThreads';
+import { GhPostError, type GhReviewThread, ReplyUnconfirmed } from './github';
+import { getReviewThreads, type ReviewThreadList, type ThreadReplyResult } from './reviewThreads';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
 import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
 
@@ -295,6 +295,140 @@ describe('threads to answer (#80), with the review threads', () => {
       fakeThread('PRRT_newest', [comment('30', 'bob', 'Hmm'), comment('31', 'mE', 'ok', 1)]),
     ]);
     expect(ids(list)).toEqual(['PRRT_mine', 'PRRT_turn']);
+  });
+});
+
+describe('POST /api/sessions/:id/threads/:nodeId/reply (#81)', () => {
+  type App = Awaited<ReturnType<typeof openSession>>['app'];
+  const replyTo = (app: App, id: number, nodeId: string, body: unknown) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/${nodeId}/reply`,
+      payload: { body },
+    });
+  // The viewer's thread with a reply from bob: bob spoke last, so it has pushback.
+  const pushedBack = () =>
+    fakeThread('PRRT_1', [comment('10', 'me', 'Rename this'), comment('11', 'bob', 'Why?', 1)]);
+  const replies = (github: Awaited<ReturnType<typeof openSession>>['github']) =>
+    github.calls.filter((c) => c.op === 'replyToThread').map((c) => c.args);
+
+  it('posts the reply as typed, fetches the threads again and returns the new list', async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    await fetchList(app, id);
+
+    const res = await replyTo(app, id, 'PRRT_1', '  Because `x` clashes.\n');
+
+    expect(res.statusCode).toBe(200);
+    expect(replies(github)).toEqual([[expect.any(String), 'PRRT_1', '  Because `x` clashes.\n']]);
+    const result = res.json<ThreadReplyResult>();
+    expect(result.warning).toBeNull();
+    expect(result.error).toBeNull();
+    const [thread] = result.toAnswer;
+    expect(thread?.comments.map((c) => [c.author, c.body])).toEqual([
+      ['me', 'Rename this'],
+      ['bob', 'Why?'],
+      ['me', '  Because `x` clashes.\n'],
+    ]);
+    expect(result.threads).toEqual(result.toAnswer);
+    const db = openDb(home);
+    expect(getReviewThreads(db, id)).toEqual(result.threads);
+    db.close();
+    await app.close();
+  });
+
+  it('refuses a blank reply, sending nothing to GitHub', async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    await fetchList(app, id);
+    for (const body of ['', ' \n\t ']) {
+      const res = await replyTo(app, id, 'PRRT_1', body);
+      expect([res.statusCode, res.json()]).toEqual([400, { error: 'The reply is empty' }]);
+    }
+    expect(replies(github)).toEqual([]);
+    await app.close();
+  });
+
+  it('refuses a thread the session does not have, and an unknown session', async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    await fetchList(app, id);
+
+    const unknown = await replyTo(app, id, 'PRRT_other', 'Hi');
+    expect([unknown.statusCode, unknown.json()]).toEqual([404, { error: 'No such thread' }]);
+    const noSession = await replyTo(app, id + 1, 'PRRT_1', 'Hi');
+    expect([noSession.statusCode, noSession.json()]).toEqual([404, { error: 'No such session' }]);
+    expect(replies(github)).toEqual([]);
+    await app.close();
+  });
+
+  it('replies in a stored resolved thread: GitHub decides', async () => {
+    const { app, github, id } = await openSession([
+      fakeThread('PRRT_done', [comment('10', 'me', 'x')], { resolved: true }),
+    ]);
+    await fetchList(app, id);
+    expect((await replyTo(app, id, 'PRRT_done', 'One more thing')).statusCode).toBe(200);
+    expect(replies(github)).toHaveLength(1);
+    await app.close();
+  });
+
+  it("returns GitHub's message when GitHub refuses the reply", async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    await fetchList(app, id);
+    github.fail.replyToThread = new GhPostError('Could not resolve to a node');
+
+    const res = await replyTo(app, id, 'PRRT_1', 'Hi');
+
+    expect([res.statusCode, res.json()]).toEqual([
+      502,
+      { error: 'GitHub did not post the reply: Could not resolve to a node' },
+    ]);
+    await app.close();
+  });
+
+  it('reports success with the last stored threads and the error when the fetch after the reply fails', async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    const before = await fetchList(app, id);
+    github.fail.reviewThreads = new Error('GitHub is down');
+
+    const res = await replyTo(app, id, 'PRRT_1', 'Hi');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<ThreadReplyResult>()).toEqual({
+      ...before,
+      error: 'GitHub is down',
+      warning: null,
+    });
+    await app.close();
+  });
+
+  it("warns when the reply went into the viewer's pending review", async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    const before = await fetchList(app, id);
+    github.replyPending = true;
+
+    const res = await replyTo(app, id, 'PRRT_1', 'Hi');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<ThreadReplyResult>()).toEqual({
+      ...before,
+      warning:
+        'Your reply went into your pending review on GitHub. It will be published when you submit that review.',
+    });
+    await app.close();
+  });
+
+  it('warns, without refusing, when the reply may have been posted but GitHub gave no readable answer', async () => {
+    const { app, github, id } = await openSession([pushedBack()]);
+    const before = await fetchList(app, id);
+    github.fail.replyToThread = new ReplyUnconfirmed('gh api timed out after 600 s');
+
+    const res = await replyTo(app, id, 'PRRT_1', 'Hi');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<ThreadReplyResult>()).toEqual({
+      ...before,
+      warning:
+        "The reply may have been posted on GitHub, but GitHub's answer could not be read (gh api timed out after 600 s). Check the thread before sending it again.",
+    });
+    await app.close();
   });
 });
 

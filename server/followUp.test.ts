@@ -550,6 +550,43 @@ describe('pushback and the follow-up agent', () => {
     await app.close();
   });
 
+  // Comment (#81): a reply posted straight away, outside a review.
+  const comment81 = async (app: App, id: number, body: string) => {
+    await app.inject({ method: 'GET', url: `/api/sessions/${id}/review-threads` });
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/reply`,
+      payload: { body },
+    });
+    expect(res.statusCode).toBe(200);
+  };
+
+  it('clears the pushback when you reply with Comment: the next review has nothing to answer', async () => {
+    const { app, session, followUpPrompts } = await openSession();
+
+    await comment81(app, session.id, 'Because it clashes with `x` in utils.');
+    await runReview(app, session.id);
+
+    expect(followUpPrompts).toEqual([]);
+    expect(await followUpsOf(app, session.id)).toEqual([]);
+    await app.close();
+  });
+
+  it("leaves the thread's follow-up draft alone when you reply with Comment", async () => {
+    const { app, session } = await openSession();
+    await runReview(app, session.id);
+    const [d] = await followUpsOf(app, session.id);
+    if (!d) throw new Error('expected a follow-up');
+    await patch(app, session.id, d.id, { state: 'accepted' });
+
+    await comment81(app, session.id, 'Also: see utils.');
+
+    const [after] = await followUpsOf(app, session.id);
+    const { thread: _before, ...unchanged } = { ...d, state: 'accepted' };
+    expect(after).toMatchObject(unchanged);
+    await app.close();
+  });
+
   it('never makes a follow-up stale when the head moves', async () => {
     const { app, session } = await openSession();
     await runReview(app, session.id);
