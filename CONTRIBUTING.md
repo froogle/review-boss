@@ -57,7 +57,6 @@ and 26 it checks the tag with `scripts/checkReleaseTag.sh` (the tag is `v` + the
 version at that commit, has no prerelease suffix, and is on `main`), then runs
 `npm run validate:release`. Only if all of that passes does it publish a GitHub Release with
 generated notes. A tag that fails gets no release: fix the problem and cut the next version.
-Run `scripts/checkReleaseTag.sh vX.Y.Z` before pushing to check the tag locally.
 
 ## Conventions
 
