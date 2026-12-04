@@ -10,7 +10,12 @@ import { exec } from './exec';
 import { reviewDiff } from './review/largePr';
 import { fakeClaude, loadTranscript } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, type FixtureOptions, makeFixtureRepo } from './testing/fixtures';
+import {
+  createSessionAndWait,
+  type FixtureOptions,
+  makeFixtureRepo,
+  testAppDir,
+} from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -46,6 +51,7 @@ async function openSession(fixtureOpts: FixtureOptions) {
   const spawn = fakeClaude({ events: loadTranscript('security-sample') });
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'), 7, fixtureOpts);
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),

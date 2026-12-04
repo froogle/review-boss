@@ -15,6 +15,7 @@ export interface Settings {
   fontScale: number;
   roots: string[];
   scanDepth: number;
+  version: string; // the running review-boss version, sent with the settings (read-only)
 }
 
 const CACHE_KEY = 'review-boss.settings';
@@ -138,6 +139,7 @@ function SettingsSections({
         onPreview={(theme) => applyAppearance(theme ?? settings.theme, settings.fontScale)}
       />
       <RepoFolders settings={settings} onSaved={onSaved} onRepos={onRepos} />
+      <p className="muted">review-boss v{settings.version}</p>
     </>
   );
 }

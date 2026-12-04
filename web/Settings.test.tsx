@@ -23,6 +23,7 @@ interface Saved {
   fontScale: number;
   roots: string[];
   scanDepth: number;
+  version: string;
 }
 
 // The JSON body the UI sent.
@@ -50,6 +51,7 @@ function stubApi(
     fontScale: 1,
     roots: ['/home/me/develops'],
     scanDepth: 3,
+    version: '1.2.3',
     ...initial,
   };
   const puts: object[] = [];
@@ -139,6 +141,13 @@ describe('settings', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(document.activeElement).toBe(gear);
+  });
+
+  it('shows the running version', async () => {
+    stubApi({ version: '0.4.1' });
+    render(<App />);
+    const dialog = await openSettings();
+    expect(await within(dialog).findByText('review-boss v0.4.1')).toBeTruthy();
   });
 
   it('is on the PR picker too', async () => {

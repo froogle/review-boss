@@ -12,7 +12,7 @@ import { reviewPlan } from './review/plan';
 import type { AgentRun } from './review/storedRuns';
 import { getSession } from './sessions';
 import { type FakeGitHub, fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 // The Review plan: a session's agents, repo config and review context, resolved once.
 
@@ -46,7 +46,7 @@ async function openSession(baseFiles: Record<string, string> = EXTRA) {
   });
   github.issues.set('https://x/issues/3', { title: 'Bug', body: 'It breaks' });
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'), 7, { baseFiles });
-  const app = buildApp({ home, roots: [root], github });
+  const app = buildApp({ appDir: testAppDir, home, roots: [root], github });
   openedApp = app;
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: fixture.path } });
   const { id } = await createSessionAndWait(app, fixture.path, 7);

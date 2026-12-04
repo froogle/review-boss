@@ -14,7 +14,7 @@ import type { ReviewPreview } from './posting';
 import type { AgentRun } from './review/storedRuns';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 // Pushback and follow-ups (#23), through the server: GitHub threads from FakeGitHub, agents from
 // fakeClaude. The viewer (`gh`'s user) is "me"; the PR is #7, which adds feature.ts.
@@ -111,6 +111,7 @@ async function openSession({
     return fakeClaude(script)(cmd, args, opts);
   };
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,

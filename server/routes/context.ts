@@ -26,6 +26,7 @@ export interface RouteContext {
   agentRuns: AgentRuns;
   sessions: SessionStore;
   roots: string[]; // default scan roots (REVIEW_BOSS_ROOTS); roots saved in settings win
+  appDir: string; // the review-boss checkout this server runs from
   terminals: AgentTerminals | undefined; // only with the hc backend: "Open in terminal"
   runnerFallback: string | null; // why the CLI backend runs instead of the default hc
   // Closers of the open SSE streams, ended before the HTTP server closes.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # review-boss launcher: runs the production build from the repo this script lives in.
 # Rebuilds the UI only when sources are newer than web/dist (or with --rebuild).
-# Other flags (--host, --port, --no-open, --help) go to server/main.ts.
+# Other flags (--host, --port, --no-open, --version, --help) go to server/main.ts.
 set -euo pipefail
 
 # Resolve our real path through symlinks (~/.local/bin/review-boss -> <repo>/bin/review-boss).
@@ -22,7 +22,7 @@ args=()
 for arg in "$@"; do
   case "$arg" in
     --rebuild) rebuild=1 ;;
-    -h|--help) help=1; args+=("$arg") ;;
+    -h|--help|--version) help=1; args+=("$arg") ;;
     *) args+=("$arg") ;;
   esac
 done

@@ -6,14 +6,16 @@ export interface CliOptions {
   port: number;
   open: boolean;
   help: boolean;
+  version: boolean;
 }
 
-export const USAGE = `Usage: review-boss [--host <addr>] [--port <n>] [--no-open] [--rebuild]
+export const USAGE = `Usage: review-boss [--host <addr>] [--port <n>] [--no-open] [--rebuild] [--version]
 
   --host <addr>  Address to bind (default 0.0.0.0 = every interface; env HOST)
   --port <n>     Port (default 4317; env PORT)
   --no-open      Don't open the browser (env REVIEW_BOSS_NO_OPEN)
   --rebuild      Rebuild the UI before starting (launcher only)
+  --version      Print the version
   -h, --help     Show this help`;
 
 function toPort(value: string): number {
@@ -40,6 +42,7 @@ function envOptions(env: Record<string, string | undefined>): {
 export function parseOptions(argv: string[], env: Record<string, string | undefined>): CliOptions {
   let { host, port, open } = envOptions(env);
   let help = false;
+  let version = false;
   const args = [...argv];
   for (let arg = args.shift(); arg !== undefined; arg = args.shift()) {
     const [flag = '', inline] = arg.split(/=(.*)/s, 2);
@@ -61,6 +64,10 @@ export function parseOptions(argv: string[], env: Record<string, string | undefi
         open = false;
         continue;
       }
+      case '--version': {
+        version = true;
+        continue;
+      }
       case '--help':
       case '-h': {
         help = true;
@@ -71,7 +78,7 @@ export function parseOptions(argv: string[], env: Record<string, string | undefi
       }
     }
   }
-  return { host, port: toPort(port), open, help };
+  return { host, port: toPort(port), open, help, version };
 }
 
 type Interfaces = NodeJS.Dict<NetworkInterfaceInfo[]>;

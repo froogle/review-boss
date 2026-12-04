@@ -14,6 +14,9 @@ export interface Settings {
   scanDepth: number;
 }
 
+// GET/PUT /api/settings: the settings plus the running version, for the Settings panel.
+export type SettingsResponse = Settings & { version: string };
+
 const DEFAULT_SCAN_DEPTH = 3;
 const SCAN_DEPTH = { min: 1, max: 6 };
 

@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from './app';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, type FixtureRepo, makeFixtureRepo } from './testing/fixtures';
+import {
+  createSessionAndWait,
+  type FixtureRepo,
+  makeFixtureRepo,
+  testAppDir,
+} from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -31,6 +36,7 @@ async function openSession(remoteHead: string) {
     prs: [fakePr({ additions: 1, changedFiles: 1, headSha: remoteHead })],
   });
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,

@@ -11,6 +11,7 @@ import { spawnAgent } from './agents/spawn';
 import { type CliOptions, parseOptions, reachableUrls, USAGE } from './cliOptions';
 import { exec, spawnDetached } from './exec';
 import { startServer } from './start';
+import { readVersion } from './version';
 
 const env = process.env;
 let options: CliOptions;
@@ -22,6 +23,12 @@ try {
 }
 if (options.help) {
   console.log(USAGE);
+  process.exit(0);
+}
+// The review-boss checkout this file runs from.
+const appDir = fileURLToPath(new URL('..', import.meta.url));
+if (options.version) {
+  console.log(await readVersion(appDir));
   process.exit(0);
 }
 const home = env['REVIEW_BOSS_HOME'] ?? join(homedir(), '.review-boss');
@@ -56,6 +63,7 @@ const { app, port } = await startServer({
   host,
   port: options.port,
   webDir,
+  appDir,
   runner,
   ...(useHc && { terminals: xdgTerminals(spawnDetached) }),
   runnerFallback: choice.fallback,

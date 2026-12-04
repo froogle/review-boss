@@ -11,7 +11,7 @@ import { openDb } from './db';
 import { parseJson, parseJsonObject } from './json';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -60,6 +60,7 @@ async function openSession(...scripts: FakeScript[]) {
       writeFileSync(join(seed, 'src/long.ts'), lines(100).replace('line 50\n', 'retry(3)\n')),
   });
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),
@@ -195,7 +196,7 @@ describe('POST /api/sessions/:id/explain', () => {
     ]);
     await app.close();
 
-    const again = buildApp({ home, roots: [root], github: prGitHub() });
+    const again = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     const res = await again.inject({
       method: 'POST',
       url: `/api/sessions/${session.id}/explain`,
@@ -219,6 +220,7 @@ describe('POST /api/sessions/:id/explain', () => {
     db.close();
 
     const again = buildApp({
+      appDir: testAppDir,
       home,
       roots: [root],
       github: prGitHub(),

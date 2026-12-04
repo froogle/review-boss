@@ -24,6 +24,7 @@ import { SessionStore } from './sessions';
 export interface AppOptions {
   home: string;
   roots: string[]; // default scan roots (REVIEW_BOSS_ROOTS); roots saved in settings win
+  appDir: string; // the review-boss checkout this server runs from; its package.json has the version
   now?: () => Date;
   exec?: Exec;
   github?: GitHub; // default: the gh CLI; tests pass a FakeGitHub
@@ -89,6 +90,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     agentRuns,
     sessions,
     roots: opts.roots,
+    appDir: opts.appDir,
     terminals: opts.terminals,
     runnerFallback: opts.runnerFallback ?? null,
     openStreams,

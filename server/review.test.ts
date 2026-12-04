@@ -13,7 +13,7 @@ import { isJsonObject, parseJson } from './json';
 import type { AgentRun, StoredEntry } from './review/storedRuns';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo, runGit } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, runGit, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -121,6 +121,7 @@ async function openMatchingSession(judge: Judge, ...scripts: FakeScript[]) {
   };
   const github = prGitHub();
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,
@@ -325,6 +326,7 @@ describe('starting a review', () => {
       return realExec(cmd, args, opts);
     };
     const app = buildApp({
+      appDir: testAppDir,
       home,
       roots: [root],
       exec,
@@ -368,7 +370,7 @@ describe('starting a review', () => {
     await first.app.close();
     expect(first.spawn.killed).toEqual(['SIGTERM']);
 
-    const app = buildApp({ home, roots: [root], github: prGitHub() });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     const [run] = await agents(app, first.session.id);
     expect(run).toMatchObject({ status: 'error', error: 'Interrupted by a server restart' });
     await app.close();
@@ -634,7 +636,7 @@ describe('transcripts and re-run with extra instructions (#11)', () => {
     expect(entries.map((e) => e.seq)).toEqual(entries.map((_, i) => i + 1));
     await app.close();
 
-    const again = buildApp({ home, roots: [root], github: prGitHub() });
+    const again = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     expect((await again.inject({ method: 'GET', url })).json<unknown>()).toEqual(entries);
     expect(
       (
