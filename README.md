@@ -55,6 +55,8 @@ scripts/update.sh v0.2.0   # a specific release, e.g. to go back one
 
 It fetches the release tags, checks out the release, runs `npm ci` and builds the UI, and writes its output to `~/.review-boss/update.log` (in `REVIEW_BOSS_HOME` when set). It refuses to run when the checkout has uncommitted changes, so it can't overwrite your edits. Start `review-boss` again when it's done.
 
+When a newer release is out, a banner says so. It offers an **Update & restart** button when review-boss was started with the `review-boss` command and the checkout is a clean copy of its release (HEAD at the `v<version>` tag, no local changes). Otherwise the banner says why and points at `scripts/update.sh`. The button waits while agents are running. It restarts review-boss into the new release and the page reloads when it's back. If the update fails, review-boss goes back to the previous release and the banner names the log. See [ADR 0005](docs/adr/0005-self-update-via-the-launcher.md).
+
 ## Usage
 
 ```sh
@@ -148,6 +150,7 @@ Check every new interactive element has an accessible name and keyboard support.
 - **The PR can't rewrite its own rules.** Rules, `CLAUDE.md` / `AGENTS.md`, extra reviewers and `.pr-review/config.json` are read from the base commit, not the PR head. PR text, code and comments are treated as untrusted data in the prompts, and agent output is rendered without raw HTML or images.
 - **Your checkout is never touched.** PRs are reviewed in separate worktrees under `REVIEW_BOSS_HOME`; local mode snapshots your working tree without changing HEAD, the index, files or stash.
 - **Nothing is posted without you.** The review goes to GitHub only after the preview and your confirmation, as your `gh` user.
+- **Updates come from the official releases.** Update & restart installs only the latest GitHub release of froogle/review-boss, from its tag; tags aren't signed. Anyone who can reach the server can start that update, and the request is JSON-only, so a web page you visit can't. See [SECURITY.md](SECURITY.md) and [ADR 0005](docs/adr/0005-self-update-via-the-launcher.md).
 - **No authentication.** The server binds `0.0.0.0` by default so you can reach it from your other machines (e.g. over Tailscale), and anyone who can reach the port can use it, including posting reviews as you. Only run it on a trusted network, or pass `--host 127.0.0.1` to keep it local. It is a single-user tool.
 
 ## Contributing

@@ -21,7 +21,7 @@ import { registerRepoRoutes } from './routes/repos';
 import { registerSessionRoutes } from './routes/sessions';
 import { registerUpdateRoutes } from './routes/update';
 import { SessionStore } from './sessions';
-import { UpdateCheck } from './update';
+import { type Launcher, UpdateCheck } from './update';
 
 export interface AppOptions {
   home: string;
@@ -36,6 +36,8 @@ export interface AppOptions {
   // Run the update check once the app is ready (main.ts). Off by default, so tests never reach
   // GitHub unless they ask GET /api/update with a FakeGitHub.
   checkUpdatesOnStart?: boolean;
+  // Started by bin/review-boss (main.ts, REVIEW_BOSS_LAUNCHER=1): Update & restart can be offered.
+  launcher?: Launcher;
 }
 
 // Used when no runner is configured: every run fails straight away.
@@ -75,7 +77,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const openStreams = new Set<() => void>();
   const sessions = new SessionStore({ db, exec, github, home: opts.home, now, agents: agentRuns });
   app.addHook('onReady', () => sessions.recover());
-  const update = new UpdateCheck({ github, appDir: opts.appDir, home: opts.home, now, db });
+  const update = new UpdateCheck({
+    github,
+    appDir: opts.appDir,
+    home: opts.home,
+    now,
+    db,
+    exec,
+    launcher: opts.launcher,
+    agentsRunning: () => agentRuns.anyRunning(),
+  });
   app.addHook('onReady', () => update.loadResult());
   if (opts.checkUpdatesOnStart === true)
     app.addHook('onReady', (done) => {
@@ -115,7 +126,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   registerCodeRoutes(app, ctx);
   registerDraftRoutes(app, ctx);
   registerPostingRoutes(app, ctx);
-  registerUpdateRoutes(app, update);
+  registerUpdateRoutes(app, update, opts.launcher);
 
   return app;
 }

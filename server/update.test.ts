@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type AppOptions, buildApp } from './app';
+import { openDb } from './db';
 import { type FakeGitHub, fakeGitHub } from './testing/fakeGitHub';
+import { runGit } from './testing/fixtures';
 import { UpdateCheck, type UpdateStatus } from './update';
 
 // GET /api/update through buildApp: the update check asks GitHub (a FakeGitHub: never the
@@ -64,6 +66,9 @@ describe('GET /api/update', () => {
       current: '1.2.0',
       latest: release('1.3.0'),
       available: true,
+      canApply: false,
+      reason: 'not started by the launcher',
+      agentsRunning: false,
       lastResult: null,
     });
     await a.close();
@@ -76,6 +81,9 @@ describe('GET /api/update', () => {
       current: '1.2.0',
       latest: null,
       available: false,
+      canApply: false,
+      reason: null,
+      agentsRunning: false,
       lastResult: null,
     });
     await a.close();
@@ -89,6 +97,9 @@ describe('GET /api/update', () => {
       current: '1.2.0',
       latest: release(v),
       available: false,
+      canApply: false,
+      reason: null,
+      agentsRunning: false,
       lastResult: null,
     });
     await a.close();
@@ -115,6 +126,9 @@ describe('GET /api/update', () => {
       current: '1.2.0',
       latest: null,
       available: false,
+      canApply: false,
+      reason: null,
+      agentsRunning: false,
       lastResult: null,
     });
     expect(logged).toHaveBeenCalledTimes(1);
@@ -243,6 +257,9 @@ describe('turning update checks off', () => {
       current: '1.2.0',
       latest: null,
       available: false,
+      canApply: false,
+      reason: null,
+      agentsRunning: false,
       lastResult: null,
     });
     expect(checks()).toBe(1);
@@ -275,6 +292,9 @@ describe('POST /api/update/skip', () => {
       current: '1.2.0',
       latest: release('1.3.0'),
       available: false,
+      canApply: false,
+      reason: null,
+      agentsRunning: false,
       lastResult: null,
     });
     expect((await getUpdate(a)).available).toBe(false);
@@ -416,5 +436,235 @@ describe('the last update result', () => {
     expect(await getUpdate(a)).toMatchObject({ latest: null, lastResult: { status: 'succeeded' } });
     expect(checks()).toBe(0);
     await a.close();
+  });
+});
+
+// Eligibility and apply run real git in appDir: here a clone of a local "origin" with release
+// tags v1.2.0 and v1.3.0, detached at v1.2.0 (a Release install of 1.2.0). The launcher is a
+// recording stub. Git config is isolated so a developer's own (hooks, tag.sort) can't leak in.
+describe('Update & restart', () => {
+  let requestRestart: ReturnType<typeof vi.fn<(tag: string) => void>>;
+  let origin: string;
+
+  beforeEach(async () => {
+    writeFileSync(join(tmp, 'gitconfig'), '');
+    vi.stubEnv('GIT_CONFIG_GLOBAL', join(tmp, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    origin = join(tmp, 'origin.git');
+    const seed = join(tmp, 'seed');
+    mkdirSync(seed);
+    await runGit(tmp, 'init', '--quiet', '--bare', '-b', 'main', origin);
+    await runGit(seed, 'init', '--quiet', '-b', 'main');
+    for (const version of ['1.2.0', '1.3.0']) {
+      writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'review-boss', version }));
+      await runGit(seed, 'add', '-A');
+      await runGit(seed, 'commit', '--quiet', '-m', version);
+      await runGit(seed, 'tag', `v${version}`);
+    }
+    await runGit(seed, 'push', '--quiet', origin, 'main', '--tags');
+    appDir = join(tmp, 'install');
+    await runGit(tmp, 'clone', '--quiet', origin, appDir);
+    await runGit(appDir, 'checkout', '--quiet', '--detach', 'v1.2.0');
+    github.release = release('1.3.0');
+    requestRestart = vi.fn<(tag: string) => void>();
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  const launched = () => app({ launcher: { requestRestart } });
+  const apply = (a: ReturnType<typeof buildApp>, version: string) =>
+    a.inject({ method: 'POST', url: '/api/update/apply', payload: { version } });
+  // An agent run queued or working in some session (raw rows: no agents run here).
+  const agentWorking = () => {
+    const db = openDb(home);
+    db.exec(`INSERT INTO repos (id, path) VALUES (1, '/dev/widgets');
+      INSERT INTO sessions (id, repo_id, pr_number, title, base_sha, head_sha, worktree_path, status, created_at)
+        VALUES (1, 1, 7, 'Add feature', 'b', 'h', '/w', 'open', '2026-11-30');
+      INSERT INTO agent_runs (session_id, agent_key, model, status, started_at)
+        VALUES (1, 'security', 'opus', 'working', '2026-11-30')`);
+    db.close();
+  };
+
+  describe('eligibility', () => {
+    it('can apply on a clean Release install started by the launcher', async () => {
+      const a = launched();
+
+      expect(await getUpdate(a)).toMatchObject({
+        available: true,
+        canApply: true,
+        reason: null,
+        agentsRunning: false,
+      });
+      await a.close();
+    });
+
+    it.each([
+      ['not started by the launcher', () => Promise.resolve(), false],
+      [
+        'on branch main, not a release',
+        () => runGit(appDir, 'checkout', '--quiet', '-B', 'main', 'v1.2.0'),
+        true,
+      ],
+      [
+        'not at the v1.2.0 release tag',
+        // still detached and clean, but on a local commit on top of v1.2.0
+        () => runGit(appDir, 'commit', '--quiet', '--allow-empty', '-m', 'local'),
+        true,
+      ],
+      [
+        'uncommitted changes',
+        () => {
+          writeFileSync(join(appDir, 'notes.txt'), 'mine\n');
+          return Promise.resolve();
+        },
+        true,
+      ],
+    ])('names the reason: %s', async (reason, arrange, viaLauncher) => {
+      await arrange();
+      const a = viaLauncher ? launched() : app();
+
+      expect(await getUpdate(a)).toMatchObject({ available: true, canApply: false, reason });
+      await a.close();
+    });
+
+    it("doesn't ask git when there is nothing to apply", async () => {
+      github.release = release('1.2.0');
+      await runGit(appDir, 'checkout', '--quiet', 'main');
+      const a = launched();
+
+      expect(await getUpdate(a)).toMatchObject({ available: false, canApply: false, reason: null });
+      await a.close();
+    });
+
+    it('reports agents running without making it a reason', async () => {
+      const a = launched();
+      await getUpdate(a);
+      agentWorking();
+
+      expect(await getUpdate(a)).toMatchObject({
+        canApply: true,
+        reason: null,
+        agentsRunning: true,
+      });
+      await a.close();
+    });
+  });
+
+  describe('POST /api/update/apply', () => {
+    it('answers 202, then asks the launcher to restart onto the tag', async () => {
+      const a = launched();
+
+      const res = await apply(a, '1.3.0');
+
+      expect(res.statusCode).toBe(202);
+      // the log the launcher writes, for the overlay to name if the update takes too long
+      expect(res.json()).toEqual({ version: '1.3.0', log: join(home, 'update.log') });
+      await vi.waitFor(() => expect(requestRestart).toHaveBeenCalledWith('v1.3.0'));
+      expect(requestRestart).toHaveBeenCalledTimes(1);
+      await a.close();
+    });
+
+    it('refuses while an agent run is active', async () => {
+      const a = launched();
+      await getUpdate(a);
+      agentWorking();
+
+      const res = await apply(a, '1.3.0');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({ reason: 'agents are running' });
+      expect(requestRestart).not.toHaveBeenCalled();
+      await a.close();
+    });
+
+    it('refuses when the install is not eligible', async () => {
+      writeFileSync(join(appDir, 'notes.txt'), 'mine\n');
+      const a = launched();
+
+      const res = await apply(a, '1.3.0');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({ reason: 'uncommitted changes' });
+      expect(requestRestart).not.toHaveBeenCalled();
+      await a.close();
+    });
+
+    it('refuses a version that is not the latest release', async () => {
+      const a = launched();
+
+      const res = await apply(a, '1.2.9');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({ reason: 'v1.2.9 is not the latest release' });
+      expect(requestRestart).not.toHaveBeenCalled();
+      await a.close();
+    });
+
+    it("refuses when the latest release's tag isn't there after fetching", async () => {
+      github.release = release('1.4.0');
+      const a = launched();
+
+      const res = await apply(a, '1.4.0');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({ reason: 'no tag v1.4.0 in the checkout' });
+      expect(requestRestart).not.toHaveBeenCalled();
+      await a.close();
+    });
+
+    it('answers 502 when the fetch fails, and can be tried again', async () => {
+      await runGit(appDir, 'remote', 'set-url', 'origin', join(tmp, 'gone.git'));
+      const a = launched();
+
+      const res = await apply(a, '1.3.0');
+
+      expect(res.statusCode).toBe(502);
+      expect(res.json<{ error: string }>().error).toContain('fetch');
+      expect(requestRestart).not.toHaveBeenCalled();
+
+      await runGit(appDir, 'remote', 'set-url', 'origin', origin);
+      expect((await apply(a, '1.3.0')).statusCode).toBe(202);
+      await a.close();
+    });
+
+    it('applies once: a second request during or after the first is refused', async () => {
+      const a = launched();
+
+      const [first, second] = await Promise.all([apply(a, '1.3.0'), apply(a, '1.3.0')]);
+
+      expect([first.statusCode, second.statusCode].toSorted((x, y) => x - y)).toEqual([202, 409]);
+      expect([first, second].find((r) => r.statusCode === 409)?.json()).toEqual({
+        reason: 'an update is already in progress',
+      });
+      expect((await apply(a, '1.3.0')).statusCode).toBe(409);
+      await vi.waitFor(() => expect(requestRestart).toHaveBeenCalledTimes(1));
+      await a.close();
+    });
+
+    it('accepts JSON only: a cross-site form-style post is refused', async () => {
+      const a = launched();
+
+      const res = await a.inject({
+        method: 'POST',
+        url: '/api/update/apply',
+        headers: { 'content-type': 'text/plain' },
+        payload: '{"version":"1.3.0"}',
+      });
+
+      expect(res.statusCode).toBe(400);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(requestRestart).not.toHaveBeenCalled();
+      await a.close();
+    });
+
+    it('is never offered without the launcher', async () => {
+      const a = app();
+
+      const res = await apply(a, '1.3.0');
+
+      expect(res.statusCode).toBe(409);
+      expect(res.json()).toEqual({ reason: 'not started by the launcher' });
+      await a.close();
+    });
   });
 });

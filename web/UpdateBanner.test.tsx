@@ -1,10 +1,15 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { parseApiJson, type UpdateStatus } from './api';
 import { App } from './App';
-import { UPDATE_POLL_MS, UpdateBanner } from './UpdateBanner';
+import {
+  UPDATE_POLL_MS,
+  UPDATE_RESTART_POLL_MS,
+  UPDATE_RESTART_TIMEOUT_MS,
+  UpdateBanner,
+} from './UpdateBanner';
 
 afterEach(() => {
   cleanup();
@@ -16,12 +21,18 @@ const newer: UpdateStatus = {
   current: '1.2.0',
   latest: { version: '1.3.0', url: 'https://github.com/froogle/review-boss/releases/tag/v1.3.0' },
   available: true,
+  canApply: false,
+  reason: null,
+  agentsRunning: false,
   lastResult: null,
 };
 const upToDate: UpdateStatus = {
   current: '1.2.0',
   latest: { version: '1.2.0', url: 'https://github.com/froogle/review-boss/releases/tag/v1.2.0' },
   available: false,
+  canApply: false,
+  reason: null,
+  agentsRunning: false,
   lastResult: null,
 };
 
@@ -31,6 +42,7 @@ let settings: Record<string, unknown>;
 function stubApi(
   update: () => UpdateStatus | Response,
   skip: () => UpdateStatus | Response = () => new Response('not found', { status: 404 }),
+  apply: () => Response | Promise<Response> = () => new Response('not found', { status: 404 }),
 ) {
   settings = {
     theme: 'navy',
@@ -41,6 +53,7 @@ function stubApi(
     version: '1.2.0',
   };
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/update/apply') return apply();
     if (url === '/api/update/skip') {
       const answer = skip();
       return answer instanceof Response ? answer : Response.json(answer);
@@ -295,5 +308,167 @@ describe('the last update result', () => {
 
     expect(updateAsked(fetchMock)).toBe(2);
     expect(notice()).toBeNull();
+  });
+});
+
+describe('Update & restart', () => {
+  const eligible: UpdateStatus = { ...newer, canApply: true };
+  const log = '/home/me/.review-boss/update.log';
+  const accepted = () => Response.json({ version: '1.3.0', log }, { status: 202 });
+  const updateButton = () => screen.getByRole('button', { name: 'Update & restart' });
+  const overlay = () => screen.queryByRole('dialog', { name: 'Updating' });
+  const poll = () => act(() => vi.advanceTimersByTimeAsync(UPDATE_RESTART_POLL_MS));
+
+  it('is offered on an eligible install', async () => {
+    stubApi(() => eligible);
+    render(<UpdateBanner />);
+
+    await screen.findByRole('status', { name: 'Update available' });
+
+    expect(updateButton()).toHaveProperty('disabled', false);
+  });
+
+  it('is disabled, with a tooltip, while agents run', async () => {
+    stubApi(() => ({ ...eligible, agentsRunning: true }));
+    render(<UpdateBanner />);
+    await screen.findByRole('status', { name: 'Update available' });
+
+    expect(updateButton()).toHaveProperty('disabled', true);
+    expect(updateButton().closest('[title]')?.getAttribute('title')).toBe(
+      'Wait for the agents to finish',
+    );
+  });
+
+  it("keeps the notify-only form, with the reason, when this install can't apply it", async () => {
+    stubApi(() => ({ ...newer, reason: 'uncommitted changes' }));
+    render(<UpdateBanner />);
+
+    const shown = await screen.findByRole('status', { name: 'Update available' });
+
+    expect(shown.textContent).toContain("Can't update from here: uncommitted changes.");
+    expect(shown.querySelector('code')?.textContent).toBe('scripts/update.sh');
+    expect(screen.queryByRole('button', { name: 'Update & restart' })).toBeNull();
+  });
+
+  describe('after the click', () => {
+    // Polls of the overlay answer from `answer`, which each test moves through the restart.
+    let answer: () => UpdateStatus | Response;
+    let reload: ReturnType<typeof vi.fn<() => void>>;
+    // Fake time is frozen: let the fetches settle, then look.
+    const flush = () => act(() => vi.advanceTimersByTimeAsync(0));
+    const found = async (role: string, name?: string) => {
+      await flush();
+      return screen.getByRole(role, name === undefined ? {} : { name });
+    };
+    const start = async (onApply: () => Response | Promise<Response> = accepted) => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+      answer = () => eligible;
+      reload = vi.fn<() => void>();
+      const fetchMock = stubApi(() => answer(), undefined, onApply);
+      render(<UpdateBanner reload={reload} />);
+      await found('status', 'Update available');
+      fireEvent.click(updateButton());
+      return fetchMock;
+    };
+
+    it('posts the version and shows the overlay', async () => {
+      const fetchMock = await start();
+
+      expect((await found('dialog', 'Updating')).textContent).toContain(
+        'Updating review-boss to v1.3.0',
+      );
+      const posted = fetchMock.mock.calls.find(([url]) => url === '/api/update/apply');
+      expect(posted?.[1]).toMatchObject({ method: 'POST', body: '{"version":"1.3.0"}' });
+    });
+
+    it('reloads when the server answers with the new version', async () => {
+      await start();
+      await found('dialog', 'Updating');
+
+      answer = () => ({ ...upToDate, current: '1.3.0' });
+      await poll();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads when the server answers again after being down (a failed update rolled back)', async () => {
+      await start();
+      await found('dialog', 'Updating');
+
+      answer = () => new Response('closing', { status: 503 });
+      await poll();
+      answer = () => new Response('', { status: 502 });
+      await poll();
+      expect(reload).not.toHaveBeenCalled();
+
+      answer = () => ({
+        ...eligible,
+        lastResult: { status: 'failed', version: '1.3.0', log },
+      });
+      await poll();
+
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("doesn't reload on the old server's answers before it goes down", async () => {
+      await start();
+      await found('dialog', 'Updating');
+
+      // An earlier update's result, still reported by the old server while it stops.
+      answer = () => ({
+        ...eligible,
+        lastResult: { status: 'succeeded', version: '1.2.0', log: null },
+      });
+      await poll();
+      await poll();
+
+      expect(reload).not.toHaveBeenCalled();
+      expect(overlay()).not.toBeNull();
+    });
+
+    it('after 10 minutes says it is taking longer, names the log and offers a reload', async () => {
+      await start();
+      await found('dialog', 'Updating');
+      answer = () => new Response('', { status: 502 });
+
+      await act(() => vi.advanceTimersByTimeAsync(UPDATE_RESTART_TIMEOUT_MS));
+
+      const shown = screen.getByRole('dialog', { name: 'Updating' });
+      expect(shown.textContent).toContain('taking longer than expected');
+      expect(shown.querySelector('code')?.textContent).toBe(log);
+      fireEvent.click(within(shown).getByRole('button', { name: 'Reload' }));
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the reason when the server refuses, and asks for the status again', async () => {
+      const fetchMock = await start(() =>
+        Response.json({ reason: 'agents are running' }, { status: 409 }),
+      );
+
+      expect((await found('alert')).textContent).toContain('agents are running');
+      expect(overlay()).toBeNull();
+      await flush();
+      expect(updateAsked(fetchMock)).toBe(2);
+    });
+
+    it('says why when the update could not start', async () => {
+      await start(() =>
+        Response.json({ error: 'Could not fetch the release tags' }, { status: 502 }),
+      );
+
+      expect((await found('alert')).textContent).toContain(
+        'Could not update: Could not fetch the release tags',
+      );
+      expect(overlay()).toBeNull();
+    });
+
+    it('disables the button while its request is in flight', async () => {
+      let answerApply = (_r: Response) => {};
+      await start(() => new Promise<Response>((r) => (answerApply = r)));
+
+      expect(updateButton()).toHaveProperty('disabled', true);
+      answerApply(accepted());
+      expect(await found('dialog', 'Updating')).toBeTruthy();
+    });
   });
 });

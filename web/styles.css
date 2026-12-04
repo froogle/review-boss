@@ -1641,6 +1641,20 @@ ul.diagram-legend > li + li {
 .update-banner > [role="alert"] {
   margin: var(--sp-2) 0 0;
 }
+/* Update & restart (#11): over the whole app, above the settings gear, until the server is back. */
+.update-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--shadow) 45%, transparent);
+}
+.update-overlay > .panel {
+  max-width: min(560px, 92vw);
+  padding: var(--sp-4);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 35%, transparent);
+}
 
 .session-body {
   grid-row: -2; /* always the 1fr row, whether or not the banner rows render */
