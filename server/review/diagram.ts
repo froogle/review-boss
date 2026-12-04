@@ -1,4 +1,5 @@
 import { outputReader } from '../agents/agentOutput';
+import type { AgentSpec } from '../agents/runner';
 import { isArrayOf, isBoolean, isNumber, isObjectOf, isOneOf, isOptional, isString } from '../json';
 
 // The map contract (spec §7): the diagram the Cartographer, the base map and an expansion return,
@@ -161,7 +162,7 @@ const isDiagramOutput = isObjectOf<DiagramOutput>({
 });
 
 // What JSON Schema can't say about layers and groups: unique ids, every node in a declared
-// layer, every group in a declared layer, a grouped node in its group's layer, and a group's
+// layer, every group in a declared layer, a grouped node in a declared group, and a group's
 // parent a declared group in the same layer with no cycle. An expansion (`partial`) may name a
 // parent that is only on the map; mergeExpansion drops it if it isn't there either.
 function checkLayers(d: DiagramOutput, partial = false): string | null {
@@ -209,7 +210,8 @@ function ancestryLoops(id: string, parent: Map<string, string>): boolean {
   return false;
 }
 
-// Every node in a declared layer, and a grouped node in a declared group of that layer.
+// Every node in a declared layer, and a grouped node in a declared group (inGroupLayers has
+// already put it in that group's layer).
 function checkNodePlaces(
   nodes: DiagramNode[],
   layers: Set<string>,
@@ -220,8 +222,6 @@ function checkNodePlaces(
       return `node "${n.id}" is in an undeclared layer "${n.layer}"`;
     if (n.group === undefined) continue;
     if (!layerOf.has(n.group)) return `node "${n.id}" is in an undeclared group "${n.group}"`;
-    if (layerOf.get(n.group) !== n.layer)
-      return `node "${n.id}" is in layer "${n.layer}" but its group "${n.group}" is in another layer`;
   }
   return null;
 }
@@ -238,8 +238,26 @@ function checkDiagram(d: DiagramOutput): string | null {
   return checkLayers(d);
 }
 
+// A grouped node sits in its group's layer. Agents sometimes give a node the layer its role
+// suggests and the group its folder suggests (a service class under app/models/); the group wins.
+function inGroupLayers(d: DiagramOutput): DiagramOutput {
+  const layerOf = new Map(d.groups.map((g) => [g.id, g.layer]));
+  const nodes = d.nodes.map((n) => {
+    const layer = n.group === undefined ? undefined : layerOf.get(n.group);
+    return layer === undefined ? n : { ...n, layer };
+  });
+  return { ...d, nodes };
+}
+
+const placingNodes =
+  (read: AgentSpec<DiagramOutput>['readOutput']): AgentSpec<DiagramOutput>['readOutput'] =>
+  (output) =>
+    read(isDiagramOutput(output) ? inGroupLayers(output) : output);
+
 // Reads a whole map an agent returned (the Cartographer's slice, a base map).
-export const readDiagram = outputReader(isDiagramOutput, checkDiagram);
+export const readDiagram = placingNodes(outputReader(isDiagramOutput, checkDiagram));
 
 // Reads an expansion: not checkDiagram, since its edges may point at nodes already on the map.
-export const readExpansion = outputReader(isDiagramOutput, (d) => checkLayers(d, true));
+export const readExpansion = placingNodes(
+  outputReader(isDiagramOutput, (d) => checkLayers(d, true)),
+);
