@@ -1,6 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,6 +64,7 @@ describe('GET /api/update', () => {
       current: '1.2.0',
       latest: release('1.3.0'),
       available: true,
+      lastResult: null,
     });
     await a.close();
   });
@@ -69,7 +72,12 @@ describe('GET /api/update', () => {
   it('reports no update when there is no release', async () => {
     const a = app();
 
-    expect(await getUpdate(a)).toEqual({ current: '1.2.0', latest: null, available: false });
+    expect(await getUpdate(a)).toEqual({
+      current: '1.2.0',
+      latest: null,
+      available: false,
+      lastResult: null,
+    });
     await a.close();
   });
 
@@ -77,7 +85,12 @@ describe('GET /api/update', () => {
     github.release = release(v);
     const a = app();
 
-    expect(await getUpdate(a)).toEqual({ current: '1.2.0', latest: release(v), available: false });
+    expect(await getUpdate(a)).toEqual({
+      current: '1.2.0',
+      latest: release(v),
+      available: false,
+      lastResult: null,
+    });
     await a.close();
   });
 
@@ -98,7 +111,12 @@ describe('GET /api/update', () => {
     const res = await a.inject({ method: 'GET', url: '/api/update' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json<UpdateStatus>()).toEqual({ current: '1.2.0', latest: null, available: false });
+    expect(res.json<UpdateStatus>()).toEqual({
+      current: '1.2.0',
+      latest: null,
+      available: false,
+      lastResult: null,
+    });
     expect(logged).toHaveBeenCalledTimes(1);
     expect(String(logged.mock.calls[0])).toContain('Bad credentials');
     await a.close();
@@ -221,7 +239,12 @@ describe('turning update checks off', () => {
     await putSettings(a, { checkForUpdates: false });
     clock = new Date(clock.getTime() + DAY_MS); // the cache is stale: on, this would check
 
-    expect(await getUpdate(a)).toEqual({ current: '1.2.0', latest: null, available: false });
+    expect(await getUpdate(a)).toEqual({
+      current: '1.2.0',
+      latest: null,
+      available: false,
+      lastResult: null,
+    });
     expect(checks()).toBe(1);
     await a.close();
   });
@@ -252,6 +275,7 @@ describe('POST /api/update/skip', () => {
       current: '1.2.0',
       latest: release('1.3.0'),
       available: false,
+      lastResult: null,
     });
     expect((await getUpdate(a)).available).toBe(false);
     await a.close();
@@ -290,4 +314,107 @@ describe('POST /api/update/skip', () => {
       await a.close();
     },
   );
+});
+
+describe('the last update result', () => {
+  const resultFile = () => join(home, 'update-result.json');
+  const writeResult = (text: string) => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(resultFile(), text);
+  };
+  // The launcher's own write_result function, run as the launcher runs it after an update.
+  const writeResultFn = /^write_result\(\) \{\n[\s\S]*?^\}$/m.exec(
+    readFileSync(fileURLToPath(new URL('../bin/review-boss', import.meta.url)), 'utf8'),
+  )?.[0];
+  const launcherWrites = (...args: string[]) => {
+    mkdirSync(home, { recursive: true });
+    const res = spawnSync('bash', [
+      '-c',
+      `${writeResultFn}\nwrite_result "$@"`,
+      'bash',
+      resultFile(),
+      ...args,
+    ]);
+    expect(res.status).toBe(0);
+  };
+  const log = '/home/me/.review-boss "x"/update.log'; // a quote: the launcher's JSON escaping too
+
+  it.each([
+    ['a success', ['succeeded', '0.2.0'], { status: 'succeeded', version: '0.2.0', log: null }],
+    [
+      'a failure, with its log',
+      ['failed', '0.2.0', log],
+      { status: 'failed', version: '0.2.0', log },
+    ],
+    [
+      'a failure with no target version',
+      ['failed', '', log],
+      { status: 'failed', version: '', log },
+    ],
+  ])('reports %s, as the launcher writes it, and deletes the file', async (_, args, expected) => {
+    expect(writeResultFn).toBeDefined();
+    launcherWrites(...args);
+    const a = app();
+
+    expect((await getUpdate(a)).lastResult).toEqual(expected);
+    expect(existsSync(resultFile())).toBe(false);
+    await a.close();
+  });
+
+  it('keeps it for the life of the process', async () => {
+    writeResult('{"status":"succeeded","version":"0.2.0"}');
+    const a = app();
+    await getUpdate(a);
+
+    expect((await getUpdate(a)).lastResult).toMatchObject({ status: 'succeeded' });
+    await a.close();
+
+    const restarted = app();
+    expect((await getUpdate(restarted)).lastResult).toBeNull();
+    await restarted.close();
+  });
+
+  it('is null, and nothing is logged, when there is no file', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const a = app();
+
+    expect((await getUpdate(a)).lastResult).toBeNull();
+    expect(logged).not.toHaveBeenCalled();
+    await a.close();
+  });
+
+  it.each([
+    'not json',
+    '[]',
+    '{"status":"ok","version":"0.2.0"}',
+    '{"status":"succeeded","version":"v0.2.0"}',
+    '{"status":"succeeded","version":""}',
+    JSON.stringify({ status: 'succeeded', version: '0.2.0', log }),
+    '{"status":"failed","version":"0.2.0"}',
+    '{"status":"failed","version":"0.2.0","log":""}',
+    JSON.stringify({ status: 'failed', version: 1, log }),
+  ])('ignores, deletes and logs a malformed file: %s', async (text) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    writeResult(text);
+    const a = app();
+
+    const res = await a.inject({ method: 'GET', url: '/api/update' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json<UpdateStatus>().lastResult).toBeNull();
+    expect(existsSync(resultFile())).toBe(false);
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(String(logged.mock.calls[0])).toContain('update-result.json');
+    await a.close();
+  });
+
+  it('is reported with update checks off', async () => {
+    writeResult('{"status":"succeeded","version":"0.2.0"}');
+    const a = app();
+    await putSettings(a, { checkForUpdates: false });
+
+    expect(await getUpdate(a)).toMatchObject({ latest: null, lastResult: { status: 'succeeded' } });
+    expect(checks()).toBe(0);
+    await a.close();
+  });
 });

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -16,11 +16,13 @@ const newer: UpdateStatus = {
   current: '1.2.0',
   latest: { version: '1.3.0', url: 'https://github.com/froogle/review-boss/releases/tag/v1.3.0' },
   available: true,
+  lastResult: null,
 };
 const upToDate: UpdateStatus = {
   current: '1.2.0',
   latest: { version: '1.2.0', url: 'https://github.com/froogle/review-boss/releases/tag/v1.2.0' },
   available: false,
+  lastResult: null,
 };
 
 // The app's API, with GET /api/update answered by `update` and POST /api/update/skip by `skip`
@@ -221,5 +223,77 @@ describe('the Check for updates setting', () => {
 
     expect(banner()).toBeNull();
     expect(updateAsked(fetchMock)).toBe(asked);
+  });
+});
+
+describe('the last update result', () => {
+  const log = '/home/me/.review-boss/update.log';
+  const succeeded: UpdateStatus = {
+    ...upToDate,
+    lastResult: { status: 'succeeded', version: '1.2.0', log: null },
+  };
+  const failed = (version: string): UpdateStatus => ({
+    ...upToDate,
+    lastResult: { status: 'failed', version, log },
+  });
+  const notice = () => screen.queryByRole('status', { name: 'Update result' });
+  const failure = () => screen.queryByRole('alert', { name: 'Update result' });
+
+  it('says the update succeeded, even with no newer release, until dismissed', async () => {
+    stubApi(() => succeeded);
+    render(<UpdateBanner />);
+
+    const shown = await screen.findByRole('status', { name: 'Update result' });
+    expect(shown.textContent).toContain('Updated to v1.2.0');
+    expect(banner()).toBeNull();
+
+    await userEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+    expect(notice()).toBeNull();
+  });
+
+  it('says the update failed, with the log path, until dismissed', async () => {
+    stubApi(() => failed('1.3.0'));
+    render(<UpdateBanner />);
+
+    const shown = await screen.findByRole('alert', { name: 'Update result' });
+    expect(shown.textContent).toContain('Update to v1.3.0 failed, see');
+    expect(shown.querySelector('code')?.textContent).toBe(log);
+
+    await userEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+    expect(failure()).toBeNull();
+  });
+
+  it('names no version when the launcher had none', async () => {
+    stubApi(() => failed(''));
+    render(<UpdateBanner />);
+
+    const shown = await screen.findByRole('alert', { name: 'Update result' });
+    expect(shown.textContent).toContain('Update failed, see');
+    expect(shown.textContent).not.toContain('Update to');
+  });
+
+  it('shows next to the update banner, and dismissing it leaves the banner', async () => {
+    stubApi(() => ({ ...newer, lastResult: succeeded.lastResult }));
+    render(<UpdateBanner />);
+    const shown = await screen.findByRole('status', { name: 'Update result' });
+    expect(banner()).not.toBeNull();
+
+    await userEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+
+    expect(notice()).toBeNull();
+    expect(banner()).not.toBeNull();
+  });
+
+  it('stays dismissed when the banner asks again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const fetchMock = stubApi(() => succeeded);
+    render(<UpdateBanner />);
+    const shown = await screen.findByRole('status', { name: 'Update result' });
+    await userEvent.click(within(shown).getByRole('button', { name: 'Dismiss' }));
+
+    await act(() => vi.advanceTimersByTimeAsync(UPDATE_POLL_MS));
+
+    expect(updateAsked(fetchMock)).toBe(2);
+    expect(notice()).toBeNull();
   });
 });

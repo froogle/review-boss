@@ -75,7 +75,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const openStreams = new Set<() => void>();
   const sessions = new SessionStore({ db, exec, github, home: opts.home, now, agents: agentRuns });
   app.addHook('onReady', () => sessions.recover());
-  const update = new UpdateCheck({ github, appDir: opts.appDir, now, db });
+  const update = new UpdateCheck({ github, appDir: opts.appDir, home: opts.home, now, db });
+  app.addHook('onReady', () => update.loadResult());
   if (opts.checkUpdatesOnStart === true)
     app.addHook('onReady', (done) => {
       update.start();

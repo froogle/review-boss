@@ -35,7 +35,7 @@ export type {
 export type { ReviewThread } from '../server/reviewThreads';
 export type { SessionConfig } from '../server/routes/agents';
 export type { RebaseResult, RebaseState, Session, SessionStep } from '../server/session';
-export type { UpdateStatus } from '../server/update';
+export type { UpdateResult, UpdateStatus } from '../server/update';
 
 export interface LineRange {
   line: number;

@@ -45,5 +45,6 @@ Domain terms used across review-boss, server and web. Use these names in code, t
 - **Release**: a `vX.Y.Z` tag with a published, non-prerelease GitHub Release on `froogle/review-boss`. A tag alone isn't a release.
 - **Release install**: a clean checkout with HEAD detached exactly at the tag of its own version.
 - **Update check** (`UpdateCheck`, `server/update.ts`): the server asking GitHub for the latest release. Off when the user clears **Check for updates** in Settings.
+- **Update result**: how the last update went (`update-result.json`, written by the launcher). The server reads and deletes it at startup and reports it until it stops; the banner shows it until dismissed.
 - **Skipped version**: a release the user chose to skip from the banner (one at a time). It and anything older stay hidden; a newer release shows again.
 - **Applying an update**: checking out the target tag, installing dependencies and building. Only `scripts/update.sh` does this, and only between server processes.

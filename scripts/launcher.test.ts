@@ -156,15 +156,12 @@ function launchAsync(over: Record<string, string> = {}) {
     cwd: tmp,
     env: env(over),
     detached: true,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: 'ignore',
   });
-  let out = '';
-  child.stdout.on('data', (d: Buffer) => (out += d.toString()));
-  child.stderr.on('data', (d: Buffer) => (out += d.toString()));
   const done = new Promise<{ code: number | null; signal: string | null }>((res) =>
     child.on('exit', (code, signal) => res({ code, signal })),
   );
-  return { child, done, out: () => out };
+  return { child, done };
 }
 async function until(pred: () => boolean, ms = 10_000) {
   const end = Date.now() + ms;
@@ -350,8 +347,8 @@ describe('bin/review-boss: signals', () => {
     expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
   });
 
-  // From the debugger's held-out GH9 suite (.eng-team/artefacts/GH9/debugger-tests), unchanged.
-  it('S1 Ctrl-C to the group while the server runs: server sees INT once; launcher returns its code', async () => {
+  // This test and the next come from the debugger's GH9 verification suite.
+  it("on Ctrl-C while the server runs, the server gets it once and its exit code is the launcher's", async () => {
     const l = launchAsync({ STUB_SIG_CALL: '1' });
     await until(has('server started'));
     process.kill(-(l.child.pid ?? 0), 'SIGINT');
@@ -359,11 +356,8 @@ describe('bin/review-boss: signals', () => {
     expect(gotCount('INT')).toBe(1);
     expect(r).toEqual({ code: 0, signal: null });
   }, 20_000);
-});
 
-describe('S7 re-wait', () => {
-  // From the debugger's held-out GH9 suite, unchanged.
-  it('S7 a second signal to the launcher during the server shutdown does not end the wait early', async () => {
+  it('keeps waiting for the server through a second signal while it shuts down', async () => {
     const l = launchAsync({ STUB_SIG_CALL: '1', STUB_SIG_EXIT: '7', STUB_SIG_DELAY: '2' });
     await until(has('server started'));
     process.kill(l.child.pid ?? 0, 'SIGTERM');
