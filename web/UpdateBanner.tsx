@@ -136,11 +136,12 @@ function ResultNotice({
 }
 
 // A native modal <dialog> over the whole page while the launcher applies the update (the page's
-// shortcuts stand down while one is open; Escape is refused). It reloads, once, when the server
-// is back: when it reports a new version (only the new process can), or when it answers a poll
-// sent after it was seen down (a failed update, rolled back: the reload shows the result). The
-// old server keeps answering while it stops, so an answer alone, a slow answer to an earlier
-// poll, or a last result proves nothing.
+// shortcuts stand down while one is open; Escape is refused, and if a browser closes it anyway,
+// on a second Escape, it opens again). It reloads, once, when the server is back: when it reports
+// a new version (only the new process can), or when it answers a poll sent after it was seen down
+// (a failed update, rolled back: the reload shows the result). The old server keeps answering
+// while it stops, so an answer alone, a slow answer to an earlier poll, or a last result proves
+// nothing.
 function UpdatingOverlay({
   version,
   from,
@@ -186,6 +187,7 @@ function UpdatingOverlay({
       className="panel update-overlay"
       aria-label="Updating"
       onCancel={(e) => e.preventDefault()}
+      onClose={() => ref.current?.showModal()}
     >
       <div>
         {late ? (

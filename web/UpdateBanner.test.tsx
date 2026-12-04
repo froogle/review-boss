@@ -470,6 +470,17 @@ describe('Update & restart', () => {
       expect(overlay()).not.toBeNull();
     });
 
+    it('opens again when the browser closes it anyway (a second Escape)', async () => {
+      await start();
+      const shown = await found('dialog', 'Updating');
+
+      if (!(shown instanceof HTMLDialogElement))
+        throw new TypeError('the overlay is not a <dialog>');
+      act(() => shown.close());
+
+      expect(modalIsOpen()).toBe(true);
+    });
+
     it("doesn't reload on the old server's answers before it goes down", async () => {
       await start();
       await found('dialog', 'Updating');
