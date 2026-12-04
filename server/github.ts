@@ -94,6 +94,12 @@ export interface PostedReviewIds {
 
 export class GhPostError extends Error {}
 
+// A published, non-prerelease GitHub Release of review-boss. `version` is bare ("0.2.0").
+export interface Release {
+  version: string;
+  url: string; // its release page
+}
+
 // Everything review-boss asks of GitHub, for one repo row at a time. The repo's owner/name
 // ("slug") is resolved once and cached on the row. `ghGitHub` is the adapter over the `gh` CLI;
 // tests use the in-memory FakeGitHub (testing/fakeGitHub.ts).
@@ -109,6 +115,8 @@ export interface GitHub {
   // Posts one pending review, adds its threads and replies, then submits it (ADR 0003). Throws GhPostError
   // with GitHub's error message (else gh's) when any step fails; a review it created is deleted.
   postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
+  // review-boss's own latest release (not a repo row's), or null when there is none.
+  latestRelease(): Promise<Release | null>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -146,8 +154,11 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     reviewThreads: resolved(inner.reviewThreads.bind(inner)),
     viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
+    latestRelease: inner.latestRelease.bind(inner),
   };
 }
+
+const LATEST_RELEASE = 'repos/froogle/review-boss/releases/latest';
 
 const PR_FIELDS = 'number,title,author,additions,deletions,changedFiles,isDraft';
 
@@ -574,6 +585,26 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
     },
     async postReview(repo, number, review) {
       return postPendingReview(graphql(repo), await slug(repo), number, review);
+    },
+    // Always github.com (a user's GH_HOST mustn't redirect it). GitHub's "latest" is the newest
+    // published non-prerelease release; the URL is built from the checked tag, not taken from gh.
+    async latestRelease() {
+      let stdout: string;
+      try {
+        ({ stdout } = await exec('gh', ['api', '--hostname', 'github.com', LATEST_RELEASE], {
+          timeoutMs: 30_000,
+        }));
+      } catch (e) {
+        // gh exits 1 with "gh: Not Found (HTTP 404)" when there is no release yet.
+        if (e instanceof Error && 'stderr' in e && String(e.stderr).includes('(HTTP 404)'))
+          return null;
+        throw e;
+      }
+      const tag = ghString(ghObject(parseJson(stdout)), 'tag_name');
+      const version = /^v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+      if (version === undefined)
+        throw new TypeError(`Unexpected output from gh: ${tag} is not a release tag`);
+      return { version, url: `https://github.com/froogle/review-boss/releases/tag/${tag}` };
     },
   };
 }

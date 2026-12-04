@@ -9,6 +9,7 @@ import { RecreateWorkspace } from './SessionCreation';
 import { SessionView } from './SessionView';
 import { RepoFolders, type Settings, SettingsButton, useSettings } from './Settings';
 import { Spinner } from './Spinner';
+import { UpdateBanner } from './UpdateBanner';
 
 export function App(): JSX.Element {
   const [repos, setRepos] = useState<Repo[] | null>(null);
@@ -66,6 +67,7 @@ export function App(): JSX.Element {
   const removeSession = (id: number) => setSessions((list) => list.filter((x) => x.id !== id));
   return (
     <>
+      <UpdateBanner />
       {screen()}
       {!inSession && settings}
     </>

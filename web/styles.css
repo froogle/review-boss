@@ -48,6 +48,11 @@ body,
 #root {
   height: 100%;
 }
+/* The update banner (when shown) takes its height from the screen below it, which fills the rest. */
+#root {
+  display: flex;
+  flex-direction: column;
+}
 
 body,
 .canvas {
@@ -1564,7 +1569,8 @@ ul.diagram-legend > li + li {
   --rail-w: 272px;
   --drafts-w: 340px;
   --margin-w: 340px; /* the full-screen code view's draft margin */
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   background: var(--bg);
@@ -1619,6 +1625,15 @@ ul.diagram-legend > li + li {
   border-radius: 0;
   border-width: 0 0 1px;
   padding: var(--sp-2) var(--sp-4);
+}
+
+/* Full width across the top of every screen; the settings gear sits over its right end. */
+.update-banner {
+  flex: none;
+  margin: 0;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  padding: var(--sp-2) calc(var(--sp-3) + 36px + var(--sp-4)) var(--sp-2) var(--sp-4);
 }
 
 .session-body {
@@ -1724,7 +1739,7 @@ ul.diagram-legend > li + li {
 }
 main.home {
   position: relative;
-  min-height: 100%;
+  flex: 1 0 auto;
   padding-bottom: calc(var(--sp-4) * 2 + var(--fs-xs) * 1.5);
 }
 main.home > .credit {

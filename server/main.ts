@@ -67,6 +67,7 @@ const { app, port } = await startServer({
   runner,
   ...(useHc && { terminals: xdgTerminals(spawnDetached) }),
   runnerFallback: choice.fallback,
+  checkUpdatesOnStart: true,
 });
 const urls = reachableUrls(host, port, networkInterfaces());
 const [url] = urls;
