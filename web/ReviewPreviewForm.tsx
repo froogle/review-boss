@@ -1,7 +1,7 @@
 import { type JSX, type ReactNode, useId, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
-import { OWN_PR_APPROVE } from '../shared/review';
+import { OWN_PR_REFUSED } from '../shared/review';
 import {
   type PostedReview,
   postJson,
@@ -271,7 +271,8 @@ function AlreadyPosted({
   );
 }
 
-// Comment, Request changes or Approve. GitHub refuses an approve on your own PR (`ownPr`).
+// Comment, Request changes or Approve. GitHub refuses an approve or request changes on your own
+// PR (`ownPr`), so only Comment is offered there.
 function ReviewType({
   event,
   disabled,
@@ -284,7 +285,7 @@ function ReviewType({
   onChange: (event: ReviewEvent) => void;
 }) {
   const ownPrReason = useId();
-  const refused = (ev: ReviewEvent) => ownPr && ev === 'APPROVE';
+  const refused = (ev: ReviewEvent) => ownPr && ev !== 'COMMENT';
   return (
     <fieldset className="row" disabled={disabled}>
       <legend>Review type</legend>
@@ -304,7 +305,7 @@ function ReviewType({
       ))}
       {ownPr && (
         <span id={ownPrReason} className="muted">
-          {OWN_PR_APPROVE}
+          {OWN_PR_REFUSED}
         </span>
       )}
     </fieldset>

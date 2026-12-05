@@ -33,7 +33,7 @@ export interface ReviewPreview {
   body: string;
   summaryDraftIds: number[]; // the drafts under "Comments outside the diff" in `body`
   followUps: PreviewFollowUp[]; // never consolidated, never in `body`
-  ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve
+  ownPr: boolean; // the viewer wrote the PR, so GitHub won't take an approve or request changes
 }
 
 // The drafts a post names aren't all still accepted (discarded, deleted or already posted since

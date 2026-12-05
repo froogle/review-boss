@@ -501,15 +501,30 @@ describe('posting a review', () => {
     expect(list.json()).toHaveLength(2);
   });
 
-  it("refuses to approve the viewer's own PR without calling GitHub", async () => {
+  it.each(['APPROVE', 'REQUEST_CHANGES'] as const)(
+    "refuses %s on the viewer's own PR without calling GitHub",
+    async (event) => {
+      const { post } = await openSession();
+      github.viewerLogin = 'octocat'; // the PR's author
+
+      const res = await post({ event, body: 'LGTM', comments: [], summaryDraftIds: [] });
+
+      expect(res.statusCode).toBe(422);
+      expect(res.json<{ error: string }>().error).toBe(
+        "GitHub doesn't allow approving or requesting changes on your own PR",
+      );
+      expect(github.posted).toEqual([]);
+    },
+  );
+
+  it("still posts a Comment on the viewer's own PR", async () => {
     const { post } = await openSession();
     github.viewerLogin = 'octocat'; // the PR's author
 
-    const res = await post({ event: 'APPROVE', body: 'LGTM', comments: [], summaryDraftIds: [] });
+    const res = await post({ event: 'COMMENT', body: 'Notes', comments: [], summaryDraftIds: [] });
 
-    expect(res.statusCode).toBe(422);
-    expect(res.json<{ error: string }>().error).toBe("GitHub doesn't allow approving your own PR");
-    expect(github.posted).toEqual([]);
+    expect(res.statusCode).toBe(200);
+    expect(github.posted.map((p) => p.review.event)).toEqual(['COMMENT']);
   });
 
   it('knows your own PR whatever the case of the login', async () => {
