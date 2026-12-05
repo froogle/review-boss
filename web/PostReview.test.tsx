@@ -321,31 +321,43 @@ describe('PostReview', () => {
     });
   });
 
-  it("disables Approve on the viewer's own PR and says why", async () => {
+  it("disables Approve and Request changes on the viewer's own PR and says why", async () => {
     stubApi({ consolidate: async () => Response.json({ ...preview, ownPr: true }) });
     const user = userEvent.setup();
     render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     const approve = await screen.findByLabelText<HTMLInputElement>('Approve');
+    const requestChanges = screen.getByLabelText<HTMLInputElement>('Request changes');
+    const commentChoice = screen.getByLabelText<HTMLInputElement>('Comment');
     expect(approve.disabled).toBe(true);
-    expect(screen.getByLabelText<HTMLInputElement>('Request changes').disabled).toBe(false);
-    expect(screen.getByText("GitHub doesn't allow approving your own PR")).toBeTruthy();
-    // The reason is tied to the option, so a screen reader gives it with the disabled Approve.
-    const describedBy = approve.getAttribute('aria-describedby') ?? '';
-    expect(document.querySelector(`#${CSS.escape(describedBy)}`)?.textContent).toBe(
-      "GitHub doesn't allow approving your own PR",
-    );
+    expect(requestChanges.disabled).toBe(true);
+    expect(commentChoice.disabled).toBe(false);
+    expect(commentChoice.checked).toBe(true);
+    expect(
+      screen.getAllByText("GitHub doesn't allow approving or requesting changes on your own PR"),
+    ).toHaveLength(1);
+    // The reason is tied to each refused option, so a screen reader gives it with the disabled choice.
+    for (const refused of [approve, requestChanges]) {
+      const describedBy = refused.getAttribute('aria-describedby') ?? '';
+      expect(document.querySelector(`#${CSS.escape(describedBy)}`)?.textContent).toBe(
+        "GitHub doesn't allow approving or requesting changes on your own PR",
+      );
+    }
   });
 
-  it("offers Approve on someone else's PR without the explanation", async () => {
+  it("offers every review type on someone else's PR without the explanation", async () => {
     stubApi();
     const user = userEvent.setup();
     render(<PostReview sessionId={1} onPosted={() => {}} />);
     await user.click(screen.getByRole('button', { name: 'Post review…' }));
 
     expect((await screen.findByLabelText<HTMLInputElement>('Approve')).disabled).toBe(false);
-    expect(screen.queryByText("GitHub doesn't allow approving your own PR")).toBeNull();
+    expect(screen.getByLabelText<HTMLInputElement>('Request changes').disabled).toBe(false);
+    expect(screen.getByLabelText<HTMLInputElement>('Comment').disabled).toBe(false);
+    expect(
+      screen.queryByText("GitHub doesn't allow approving or requesting changes on your own PR"),
+    ).toBeNull();
   });
 
   it('defaults to Comment and labels multi-line comments with their range', async () => {

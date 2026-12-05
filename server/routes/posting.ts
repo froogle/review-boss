@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-import { OWN_PR_APPROVE } from '../../shared/review';
+import { OWN_PR_REFUSED } from '../../shared/review';
 import { AgentRunError, runOnce } from '../agents/runOnce';
 import { applyConsolidation, buildConsolidationPrompt, consolidationSpec } from '../consolidation';
 import { type Draft, listDrafts } from '../drafts';
@@ -152,8 +152,8 @@ export function registerPostingRoutes(app: FastifyInstance, ctx: RouteContext): 
       if (!another && listPostedReviews(db, session.id).length > 0) {
         return reply.code(409).send({ error: 'A review was already posted for this session' });
       }
-      if (review.event === 'APPROVE' && (await isOwnPr(postingDeps, session)))
-        return reply.code(422).send({ error: OWN_PR_APPROVE });
+      if (review.event !== 'COMMENT' && (await isOwnPr(postingDeps, session)))
+        return reply.code(422).send({ error: OWN_PR_REFUSED });
       try {
         return await postReview(postingDeps, session, review);
       } catch (e) {
