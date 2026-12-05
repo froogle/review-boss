@@ -165,7 +165,8 @@ forwarded to it.
 **Updating.** The launcher (`bin/review-boss`) runs the server in a loop, with
 `REVIEW_BOSS_LAUNCHER=1`. When the server exits 75, the launcher reads the release tag from
 `<home>/update-target` and runs `scripts/update.sh <tag>`. If that fails after moving HEAD, it
-goes back to the previous commit (checkout, `npm ci`, build). It writes
+goes back to the previous commit (checkout, put back the `node_modules` update.sh set aside in
+`.update-backup`, or `npm ci` when there is none, build). It writes
 `<home>/update-result.json` and starts the server again with `--no-open`. Any other exit code
 ends it. The server never installs or builds itself. Its side (Update & restart): `POST
 /api/update/apply` refuses with 409 (agents running, not eligible, not the latest release) or

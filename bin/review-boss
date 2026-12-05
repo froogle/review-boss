@@ -6,7 +6,8 @@
 # Update loop: the server runs with REVIEW_BOSS_LAUNCHER=1. When it exits 75, the launcher
 # reads the release tag from <home>/update-target (home: REVIEW_BOSS_HOME, default
 # ~/.review-boss) and runs scripts/update.sh <tag>. If that fails after moving HEAD, it goes
-# back to the previous commit (checkout, npm ci, build); if going back fails too, it stops and
+# back to the previous commit (checkout, put back the node_modules update.sh set aside in
+# .update-backup, or npm ci when there is none, build); if going back fails too, it stops and
 # points at <home>/update.log. It writes <home>/update-result.json ({status, version[, log]})
 # and starts the server again with the same args plus --no-open. Any other exit code ends the
 # launcher with that code. A restarted server runs the new checkout, but this loop stays the
@@ -56,6 +57,17 @@ run_server() {
   return "$rc"
 }
 
+# Going back: the dependencies update.sh set aside (no network needed), else a fresh npm ci.
+restore_modules() {
+  if [ -d .update-backup/node_modules ]; then
+    echo "Restoring the previous dependencies..."
+    rm -rf node_modules && mv .update-backup/node_modules node_modules &&
+      { rm -rf .update-backup || echo "warning: could not remove .update-backup"; }
+  else
+    npm ci --no-audit --no-fund
+  fi
+}
+
 # After the server exits 75: move to the release in <home>/update-target.
 apply_update() {
   local home="$1" log="$1/update.log" target="" prev prev_sha rc
@@ -78,7 +90,7 @@ apply_update() {
   if [ "$(git rev-parse HEAD)" != "$prev_sha" ]; then
     echo "Update to $target failed; going back to $prev..." >&2
     if ! { git -c advice.detachedHead=false checkout --quiet --detach "$prev_sha" &&
-      npm ci --no-audit --no-fund &&
+      restore_modules &&
       node_modules/.bin/vite build --logLevel warn; } 2>&1 | tee -a "$log"; then
       echo "review-boss: going back to $prev failed; see $log" >&2
       exit 1

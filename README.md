@@ -53,11 +53,11 @@ scripts/update.sh          # the latest release
 scripts/update.sh v0.2.0   # a specific release, e.g. to go back one
 ```
 
-It fetches the release tags, checks out the release, runs `npm ci` and builds the UI, and writes its output to `~/.review-boss/update.log` (in `REVIEW_BOSS_HOME` when set). It refuses to run when the checkout has uncommitted changes, so it can't overwrite your edits. Start `review-boss` again when it's done.
+It fetches the release tags, checks out the release, runs `npm ci` and builds the UI, and writes its output to `~/.review-boss/update.log` (in `REVIEW_BOSS_HOME` when set). It refuses to run when the checkout has uncommitted changes, so it can't overwrite your edits. If it fails, it keeps your previous dependencies in `.update-backup/` until the next run. Start `review-boss` again when it's done.
 
 If you cloned `main` before releases existed, your checkout has no `scripts/update.sh` yet: run `git pull` once, then `scripts/update.sh`. From then on you get the update banner.
 
-When a newer release is out, a banner says so. It offers an **Update & restart** button when review-boss was started with the `review-boss` command and the checkout is a clean copy of its release (HEAD at the `v<version>` tag, no local changes). Otherwise the banner says why and points at `scripts/update.sh`. The button waits while agents are running. It restarts review-boss into the new release and the page reloads when it's back. If the update fails, review-boss goes back to the previous release and the banner names the log. See [ADR 0006](docs/adr/0006-self-update-via-the-launcher.md).
+When a newer release is out, a banner says so. It offers an **Update & restart** button when review-boss was started with the `review-boss` command and the checkout is a clean copy of its release (HEAD at the `v<version>` tag, no local changes). Otherwise the banner says why and points at `scripts/update.sh`. The button waits while agents are running. It restarts review-boss into the new release and the page reloads when it's back. If the update fails, review-boss goes back to the previous release and the banner names the log. In releases after v0.1.1, going back doesn't need the network. If you started review-boss from v0.1.1 or earlier, going back still reinstalls the dependencies and needs the network until you next start review-boss by hand. See [ADR 0006](docs/adr/0006-self-update-via-the-launcher.md).
 
 ## Usage
 

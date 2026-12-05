@@ -527,6 +527,27 @@ describe('hc AgentRunner', () => {
     expect(readdirSync(runsDir)).toEqual([]);
   });
 
+  it('settled waits until the runs that ended are cleaned up, and leaves running ones alone', async () => {
+    let second: HcRun | undefined;
+    const { hc, runner, runsDir, spec } = setup((run) => {
+      if (run.name.endsWith('security')) {
+        ok(run);
+        return;
+      }
+      second = run;
+      run.status('working');
+    });
+    const other = runner.start(spec, { ...input, name: 'review-7-domain' });
+    await vi.waitFor(() => expect(second).toBeDefined());
+    await collect(runner.start(spec, input).events);
+    await runner.settled();
+    expect(hc.calls).toContainEqual(['hc', 'rm', 'review-7-security', '--json']);
+    expect(readdirSync(runsDir)).toHaveLength(1); // the running one's
+    expect(hc.calls.some((c) => c[2] === 'review-7-domain' && c[1] === 'kill')).toBe(false);
+    runner.cancel(other);
+    await runner.close();
+  });
+
   it('kills the terminal on cancel', async () => {
     const { hc, runner, spec } = setup((run) => run.status('working'));
     const handle = runner.start(spec, input);
@@ -597,7 +618,7 @@ describe('hc AgentRunner', () => {
       const { home, project } = tempHome({ '/repo': { hasTrustDialogAccepted: true } });
       const { runner, spec } = setup(ok, { userHome: home });
       await collect(runner.start(spec, input).events);
-      await new Promise((r) => setTimeout(r, 20));
+      await runner.settled();
       expect(project('/repo')).toEqual({ hasTrustDialogAccepted: true });
     });
 
@@ -619,7 +640,7 @@ describe('hc AgentRunner', () => {
       // The other run holds its trust claim once it is running: only then start the first.
       await vi.waitFor(() => expect(second).toBeDefined());
       await collect(runner.start(spec, input).events);
-      await new Promise((r) => setTimeout(r, 20));
+      await runner.settled();
       expect(project('/repo')).toMatchObject({ hasTrustDialogAccepted: true });
       if (!second) throw new Error('the second run did not start');
       ok(second);
@@ -659,7 +680,7 @@ describe('hc AgentRunner', () => {
       });
       const handle = dead.start(securitySpec, input);
       await working;
-      await new Promise((r) => setTimeout(r, 20));
+      await dead.settled();
       expect(project('/repo')).toMatchObject({ hasTrustDialogAccepted: true });
 
       const ours = before.terminals.get('review-7-security');

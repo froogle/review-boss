@@ -23,7 +23,7 @@ An update replaces the code that is running: it checks out a new tag, runs `npm 
 
 Any other exit code ends the launcher with that code. Without the launcher (`npm run dev`, a server started by hand) Update & restart is never offered.
 
-**Rollback only before the new server starts.** If `update.sh` fails after moving HEAD, the launcher checks out the previous commit, runs `npm ci` and builds again, then starts the old version and reports the failure. Once a new server has started, its migrations may have run, and migrations only go forward. Older code silently ignores newer schema (it selects the columns it knows, and skips migrations past its own list), so going back by hand with `scripts/update.sh v<older>` still works, but nothing does it automatically.
+**Rollback only before the new server starts** (amended below). If `update.sh` fails after moving HEAD, the launcher checks out the previous commit, runs `npm ci` and builds again, then starts the old version and reports the failure. Once a new server has started, its migrations may have run, and migrations only go forward. Older code silently ignores newer schema (it selects the columns it knows, and skips migrations past its own list), so going back by hand with `scripts/update.sh v<older>` still works, but nothing does it automatically.
 
 **Trust model.**
 
@@ -49,3 +49,37 @@ Any other exit code ends the launcher with that code. Without the launcher (`npm
 - The launcher's loop and rollback are a second program to keep correct, tested as a subprocess (`scripts/launcher.test.ts`). An update replaces the launcher file too, so its body runs from functions bash has already read; the new launcher takes over at the next manual start.
 - A failed update is reported, with its log, by the restarted old version. An update that never comes back (the launcher killed mid-update) leaves the overlay pointing at `update.log` after 10 minutes.
 - The trust model above is in SECURITY.md.
+
+## Amendment: going back without the network
+
+**Context.** Found while checking #12 on macOS: with the registry unreachable and an empty npm cache, the update's `npm ci` fails after it has already emptied `node_modules`. The rollback's own `npm ci` then fails the same way. The launcher stops with "going back to vX failed", and the install is left without dependencies.
+
+**Decision.**
+
+- `scripts/update.sh` moves `node_modules` to `.update-backup/node_modules` right after its checkout, and only if the checkout moved HEAD. The launcher goes back only in that case, so a copy is never made that it would not restore.
+- On success, update.sh renames `.update-backup` to `.update-trash` and deletes it. Because of the rename first, a run stopped mid-delete never leaves half a copy to restore. A failed delete is only a warning.
+- When an update fails after moving HEAD, the launcher checks out the previous commit, puts the set-aside `node_modules` back and rebuilds `web/dist` from it. None of this needs the network. If there is no copy (there was no `node_modules` to set aside), it runs `npm ci` as before.
+- `web/dist` is not set aside. The update's build may already have emptied it, and the rebuild works offline from the restored dependencies.
+- **Cleanup, not recovery.** A copy left by a run that didn't finish (a crash, a SIGTERM, a failed manual `scripts/update.sh`) is deleted at the start of the next update.sh run and never restored. Nothing records which commit it belongs to. The launcher does not restore anything at startup either.
+- A directory holding only `node_modules` is hidden from `git status` by the `node_modules/` rule in every release's `.gitignore`. So a leftover copy doesn't block update.sh's clean-tree check or make the install ineligible.
+
+**The contract between releases.** The launcher is read once, at manual start, while update.sh is read from the checkout at each update. So in one session the launcher can be older than update.sh. Later releases must keep these names and rules, or handle both the old and the new ones:
+
+- the names `.update-backup/node_modules` and `.update-trash/`;
+- update.sh deletes stale copies before its checkout, makes the copy after it and removes it on success;
+- the launcher restores the copy only while going back from the run that made it.
+
+Going back without the network needs a launcher from a release after v0.1.1. A launcher started from v0.1.1 or earlier still goes back with `npm ci` and needs the network. That includes later updates in the same session, because the launcher stays the one that was started. Such a launcher leaves the copy behind, and the next update deletes it.
+
+**Accepted limitations.**
+
+- During an update the copy takes about as much disk as `node_modules` (about 0.5 GB).
+- An interrupt can leave nothing to restore at four points:
+  - between `mkdir .update-backup` and the move;
+  - after the success rename to `.update-trash`;
+  - while the launcher restores, between deleting `node_modules` and moving the copy back;
+  - before the copy is made, when update.sh fails between its checkout and the set-aside.
+
+  The rollback then falls back to `npm ci`, or fails and points at the log. The next update cleans up.
+
+- A failed manual `scripts/update.sh` leaves HEAD at the new tag and the previous dependencies in `.update-backup`. It does not restore them itself; that would need a trap inside its `| tee` pipeline, which loses its output on Ctrl-C. An offline retry such as `scripts/update.sh <previous tag>` deletes that copy, the only good one, before its own `npm ci` fails. A manual update therefore can't be undone offline: no worse than before, when there was no copy at all.
