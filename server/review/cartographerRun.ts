@@ -35,7 +35,7 @@ export async function runCartographer(
   const r = await run.runAgent(
     brief.spec,
     `${brief.prompt}\n\n${renderBaseMap(found.base, run.session)}`,
-    { prior: found.usage },
+    { prior: found.usage, diff: brief.diff },
   );
   if (!r) return;
   if ('error' in r) {

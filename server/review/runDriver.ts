@@ -1,5 +1,12 @@
 import { errorMessage } from '../../shared/errors';
-import type { AgentHandle, AgentRunner, AgentSpec, TranscriptEntry, Usage } from '../agents/runner';
+import type {
+  AgentHandle,
+  AgentRunner,
+  AgentSpec,
+  PromptDiff,
+  TranscriptEntry,
+  Usage,
+} from '../agents/runner';
 import type { Db } from '../db';
 import type { Exec } from '../exec';
 import type { GitHub } from '../github';
@@ -190,11 +197,13 @@ export class RunDriver {
     spec: AgentSpec<T>,
     prompt: string,
     // `cwd`/`name`: the base-map phase runs in its own checkout, under its own terminal name.
+    // `diff`: the diff in `prompt`, for a backend that sends it as files (#90).
     {
       prior = NO_USAGE,
       cwd = this.session.worktreePath,
       name = spec.key,
-    }: { prior?: Usage; cwd?: string; name?: string } = {},
+      diff,
+    }: { prior?: Usage; cwd?: string; name?: string; diff?: PromptDiff } = {},
   ): Promise<Outcome<T> | undefined> {
     const { control, id, session } = this;
     if (control.isCancelled(id)) return undefined;
@@ -203,6 +212,7 @@ export class RunDriver {
       prompt,
       name: runName(session, name),
       labels: { pr: runLabel(session) },
+      ...(diff && { diff }),
     });
     control.addHandle(id, handle);
     const record = this.transcriptWriter(spec.key);

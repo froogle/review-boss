@@ -6,8 +6,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createCliRunner } from './agents/cliRunner';
 import { buildApp } from './app';
+import type { ChangedFile } from './diff';
 import { exec } from './exec';
-import { reviewDiff } from './review/largePr';
+import { renderReviewDiff, reviewDiff } from './review/largePr';
 import { fakeClaude, loadTranscript } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
 import { createSessionAndWait, type FixtureOptions, makeFixtureRepo } from './testing/fixtures';
@@ -174,5 +175,51 @@ describe('reviewer input', () => {
     // It is told how to read the hunks itself.
     expect(prompt).toContain(`git diff ${session.baseSha} ${session.headSha} -- <path>`);
     expect(prompt).toMatch(/Excluded from review[^\n]*\n[^#]*yarn\.lock/);
+  });
+});
+
+describe('renderReviewDiff', () => {
+  const file = (f: Partial<ChangedFile> & { path: string }): ChangedFile => ({
+    oldPath: null,
+    status: 'modified',
+    additions: 0,
+    deletions: 0,
+    binary: false,
+    hunks: [],
+    ...f,
+  });
+  const files = [
+    file({ path: 'a.ts', additions: 3, deletions: 1 }),
+    file({ path: 'new.ts', oldPath: 'old.ts', status: 'renamed', additions: 1 }),
+    file({ path: 'logo.png', status: 'added', binary: true }),
+  ];
+  const range = { baseSha: 'b1', headSha: 'h2' };
+  const size = { changedLines: 5, threshold: 3000, large: false, excluded: ['yarn.lock'] };
+
+  it('lists the files, the excluded ones, then the fenced diff', () => {
+    expect(renderReviewDiff({ size, files, diff: 'diff --git a/a.ts b/a.ts\n+x\n\n' }, range))
+      .toBe(`### Changed files (status, path, lines added/removed)
+M\ta.ts\t+3 -1
+R\told.ts -> new.ts\t+1 -0
+A\tlogo.png\tbinary
+
+### Excluded from review (lockfiles, generated, vendored)
+yarn.lock
+
+### Diff
+\`\`\`diff
+diff --git a/a.ts b/a.ts
++x
+\`\`\``);
+  });
+
+  it('says why there is no diff for a large PR, and how to read the hunks', () => {
+    const large = { ...size, changedLines: 4000, large: true, excluded: [] };
+    expect(renderReviewDiff({ size: large, files: [], diff: null }, range))
+      .toBe(`### Changed files (status, path, lines added/removed)
+(none)
+
+### Diff
+Not included: this is a large PR (4000 changed lines, over the 3000-line threshold). Read the hunks you need with \`git diff b1 h2 -- <path>\`.`);
   });
 });

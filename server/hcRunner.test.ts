@@ -1,11 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { createHcRunner } from './agents/hcRunner';
 import { buildApp } from './app';
+import { exec } from './exec';
 import { parseJson } from './json';
 import type { AgentRun } from './review/storedRuns';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
@@ -94,6 +103,128 @@ function hcRunCall(hc: FakeHc) {
   if (!call) throw new Error('hc run was not called');
   return call;
 }
+
+// What a run's dir holds when claude starts: task.md, and its diff files in name order.
+function runDirOf(run: HcRun) {
+  const dir = dirname(run.findingsPath);
+  const diffDir = join(dir, 'diff');
+  const names = existsSync(diffDir)
+    ? readdirSync(diffDir).toSorted((x, y) => x.localeCompare(y))
+    : [];
+  return {
+    name: run.name,
+    task: readFileSync(join(dir, 'task.md'), 'utf8'),
+    diffs: names.map((n) => readFileSync(join(diffDir, n), 'utf8')),
+    hasDiffDir: existsSync(diffDir),
+  };
+}
+
+const gitDiff = async (repo: string, baseSha: string, headSha: string) =>
+  (
+    await exec('git', ['diff', '-M', '--no-color', '--no-ext-diff', baseSha, headSha, '--', '.'], {
+      cwd: repo,
+    })
+  ).stdout;
+
+describe('hc backend: the diff as files (#90)', () => {
+  const twoFiles = {
+    pr: (seed: string) => {
+      writeFileSync(join(seed, 'a.ts'), 'export const a = 1;\nexport const b = 2;\n');
+      writeFileSync(join(seed, 'README.md'), 'hello\nworld\n');
+    },
+  };
+
+  it("gives a reviewer one diff file per changed file, which together are the PR's diff, and a task.md without hunks", async () => {
+    const repo = join(root, 'two');
+    const fixture = await makeFixtureRepo(join(tmp, 'two'), repo, 7, twoFiles);
+    const seen: ReturnType<typeof runDirOf>[] = [];
+    const { app, session } = await open(
+      (run) => {
+        seen.push(runDirOf(run));
+        run.status('working');
+        run.writeFindings(result);
+        run.status('done');
+      },
+      true,
+      undefined,
+      repo,
+    );
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+    await app.close();
+
+    const diff = await gitDiff(repo, session.baseSha, fixture.headSha);
+    expect(seen[0]?.diffs).toHaveLength(2);
+    expect(seen[0]?.diffs.join('')).toBe(diff);
+    expect(seen[0]?.task).not.toContain('@@ ');
+    expect(seen[0]?.task).toMatch(/M\tREADME\.md\t\+1 -0\tdiff\/001-README\.md\.diff/);
+    expect(seen[0]?.task).toMatch(/A\ta\.ts\t\+2 -0\tdiff\/002-a\.ts\.diff/);
+  });
+
+  it('gives the Cartographer slice the diff files, and its base-map phase none', async () => {
+    const graph = {
+      layers: [{ id: 'code', label: 'Code' }],
+      groups: [],
+      nodes: [
+        {
+          id: 'feature',
+          label: 'Feature',
+          kind: 'service',
+          layer: 'code',
+          files: ['feature.ts'],
+          changed: false,
+        },
+      ],
+      edges: [],
+    };
+    const seen: ReturnType<typeof runDirOf>[] = [];
+    const { app, session } = await open((run) => {
+      seen.push(runDirOf(run));
+      run.status('working');
+      run.writeFindings(graph);
+      run.status('done');
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${session.id}/agents/cartographer/run`,
+    });
+    await waitFor(app, session.id, 'done');
+    await app.close();
+
+    expect(seen.map((s) => [s.name.replace(/-[0-9a-f]{6}$/, ''), s.diffs.length])).toEqual([
+      ['review-7-base-map', 0],
+      ['review-7-cartographer', 1],
+    ]);
+    expect(seen[1]?.diffs[0]).toMatch(/^diff --git a\/feature\.ts b\/feature\.ts\n/);
+  });
+
+  it('writes no diff files for a stats-only PR, and the index says so', async () => {
+    const repo = join(root, 'large');
+    await makeFixtureRepo(join(tmp, 'large'), repo, 7, {
+      ...twoFiles,
+      baseFiles: { '.pr-review/config.json': JSON.stringify({ largePrThreshold: 1 }) },
+    });
+    const seen: ReturnType<typeof runDirOf>[] = [];
+    const { app, session } = await open(
+      (run) => {
+        seen.push(runDirOf(run));
+        run.status('working');
+        run.writeFindings(result);
+        run.status('done');
+      },
+      true,
+      undefined,
+      repo,
+    );
+    await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
+    await waitFor(app, session.id, 'done');
+    await app.close();
+
+    expect(seen[0]?.hasDiffDir).toBe(false);
+    expect(seen[0]?.task).toMatch(/Not included: this is a large PR/);
+    expect(seen[0]?.task).toContain('No diff files');
+  });
+});
 
 describe('hc backend in the app', () => {
   it('runs a reviewer in a terminal named review-<pr>-<reviewer>, labelled by PR, and stores its findings', async () => {
