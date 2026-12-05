@@ -48,8 +48,8 @@ export function runFiles(runsDir: string, id: string): RunFiles {
 
 // Read (claude 2.1.332, ADR 0002) returns at most 25,000 tokens of line-numbered text and cuts the
 // rest silently. A diff part holds at most this many bytes, counting 8 a line for the line-number
-// prefix. The worst content measured, 76-char base64 lines, was cut after about 22k bytes, so this
-// keeps 20% headroom for it; ordinary code fits about twice as much.
+// prefix. The densest content measured, base64, runs about 1.05 bytes a token, so one Read holds
+// about 26 kB of it; this leaves about a third of headroom (a base64 part is ~15k tokens).
 export const DIFF_PART_BYTES = 17_000;
 
 // What a run's dir is given before claude starts: task.md, and one or more diff files per changed
