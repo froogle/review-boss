@@ -382,7 +382,7 @@ describe('review preview', () => {
     expect((await preview()).agentsRunning).toBe(false);
   });
 
-  it("says whether the PR is the viewer's own, so Approve can be disabled", async () => {
+  it("says whether the PR is the viewer's own, so Approve and Request changes can be disabled", async () => {
     const { preview, consolidate } = await openSession();
     expect((await preview()).ownPr).toBe(false);
 
