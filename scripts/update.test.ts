@@ -193,6 +193,16 @@ describe('scripts/update.sh', () => {
     expect(await porcelain()).toBe('');
   });
 
+  it('a failed build also leaves the previous dependencies set aside', async () => {
+    const { status } = update({ env: { STUB_VITE_FAIL_AT: '1' } });
+
+    expect(status).not.toBe(0);
+    expect(await headTag()).toBe('v0.2.0');
+    expect(marker()).toBe('npm ci #1');
+    expect(marker('.update-backup/node_modules')).toBe('original');
+    expect(await porcelain()).toBe('');
+  });
+
   it('the next update clears what an unfinished one left behind', async () => {
     update({ env: { STUB_NPM_EXIT: '1' } }); // leaves .update-backup
     mkdirSync(join(clone, '.update-trash', 'node_modules'), { recursive: true });
