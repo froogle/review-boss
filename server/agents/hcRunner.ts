@@ -17,13 +17,19 @@ import { SessionLog } from './sessionLog';
 // writes into a per-run dir under REVIEW_BOSS_HOME (the only file it may write). One run is
 // hcRun.ts, the claude it starts hcClaude.ts. See docs/adr/0002-hc-runner.md.
 
-// `close` (server shutdown) cancels what is still running and waits for every run's cleanup:
-// its terminal ended, folder trust given back, session log and run dir deleted.
-export function createHcRunner(opts: HcRunnerOptions): AgentRunner & { close(): Promise<void> } {
+// A run's cleanup goes on after its last event: its terminal ended, folder trust given back,
+// session log and run dir deleted. `settled` waits for the cleanups under way and leaves running
+// runs alone; `close` (server shutdown) cancels what is still running, then waits the same way.
+export function createHcRunner(
+  opts: HcRunnerOptions,
+): AgentRunner & { settled(): Promise<void>; close(): Promise<void> } {
   const cleanups = new Set<Promise<void>>();
   const track = (p: Promise<void>) => {
     cleanups.add(p);
     void p.finally(() => cleanups.delete(p));
+  };
+  const settled = async () => {
+    await Promise.all(cleanups);
   };
   const paths = claudePaths(opts);
   const ctx: HcRunnerContext = {
@@ -44,9 +50,10 @@ export function createHcRunner(opts: HcRunnerOptions): AgentRunner & { close(): 
     cancel: (handle) => {
       runner.cancel(handle);
     },
+    settled,
     async close() {
       runner.cancelAll();
-      await Promise.all(cleanups);
+      await settled();
     },
   };
 }
