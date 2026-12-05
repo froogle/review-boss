@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -78,14 +79,19 @@ beforeEach(async () => {
     return `n=$(cat "${file}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "${file}"\n`;
   };
   executable(join(stubs, 'gh'), '#!/bin/sh\necho "gh $*" >> "$STUB_LOG"\nexit 1\n');
+  // Like the real npm ci: it empties node_modules first, then installs (a copy of the template in
+  // tmp, with a marker naming the call) or fails, leaving node_modules empty.
+  const modules = join(tmp, 'modules');
   executable(
     join(stubs, 'npm'),
     `#!/bin/sh\necho "npm $*" >> "$STUB_LOG"\n${count('npm')}` +
+      'rm -rf node_modules && mkdir node_modules\n' +
       '[ "$n" = 1 ] && [ -n "$STUB_NPM_SLEEP" ] && sleep "$STUB_NPM_SLEEP"\n' +
       'if [ "$n" -le "${STUB_NPM_FAILS:-0}" ]; then echo "npm ERR! stub failure" >&2; exit 1; fi\n' +
-      'echo "added 0 packages"\n',
+      'echo "added 0 packages"\n' +
+      `cp -R "${modules}/." node_modules/ && echo "npm ci #$n" > node_modules/.marker\n`,
   );
-  const bin = join(clone, 'node_modules', '.bin');
+  const bin = join(modules, '.bin');
   mkdirSync(bin, { recursive: true });
   executable(
     join(bin, 'tsx'),
@@ -93,6 +99,8 @@ beforeEach(async () => {
       // On call STUB_SIG_CALL the server is a Node process, like the real one: a Node signal
       // handler works even though bash starts a background job with SIGINT ignored.
       '[ "$n" = "${STUB_SIG_CALL:-0}" ] && exec node "$STUB_SERVER_JS"\n' +
+      // STUB_FIRST_RM_MODULES: the install was already broken, so there is nothing to set aside.
+      '[ "$n" = 1 ] && [ -n "$STUB_FIRST_RM_MODULES" ] && rm -rf node_modules\n' +
       'if [ "$n" = 1 ]; then exit "${STUB_FIRST_EXIT:-75}"; fi\n',
   );
   // That server logs each INT/TERM, exits STUB_SIG_EXIT after STUB_SIG_DELAY s, and exits 1 on
@@ -108,8 +116,12 @@ log('server started'); setInterval(() => {}, 1000);\n`,
   );
   executable(
     join(bin, 'vite'),
-    '#!/bin/sh\necho "vite $*" >> "$STUB_LOG"\nmkdir -p web/dist && echo built > web/dist/index.html\n',
+    `#!/bin/sh\necho "vite $*" >> "$STUB_LOG"\n${count('vite')}` +
+      'if [ "$n" = "${STUB_VITE_FAIL_AT:-0}" ]; then echo "vite stub failure" >&2; exit 1; fi\n' +
+      'mkdir -p web/dist && echo built > web/dist/index.html\n',
   );
+  cpSync(modules, join(clone, 'node_modules'), { recursive: true });
+  writeFileSync(join(clone, 'node_modules', '.marker'), 'original\n');
   writeFileSync(join(tmp, 'gitconfig'), '');
   writeFileSync(stubLog, '');
   mkdirSync(rbHome);
@@ -147,6 +159,14 @@ const stubCalls = () => readFileSync(stubLog, 'utf8').trim().split('\n').filter(
 const headTag = () => runGit(clone, 'describe', '--exact-match', '--tags', 'HEAD');
 const result = (): unknown => JSON.parse(readFileSync(join(rbHome, 'update-result.json'), 'utf8'));
 const updateLog = () => readFileSync(join(rbHome, 'update.log'), 'utf8');
+// Which install node_modules came from (see the npm stub), or null when there is none.
+const marker = () => {
+  const file = join(clone, 'node_modules', '.marker');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : null;
+};
+const leftovers = () =>
+  ['.update-backup', '.update-trash'].filter((d) => existsSync(join(clone, d)));
+const porcelain = () => runGit(clone, 'status', '--porcelain');
 
 // The launcher started from Node, so it begins with SIGINT at its default (a bash `&` would start
 // it with SIGINT ignored, and its trap would prove nothing). `detached` makes it lead its own
@@ -191,6 +211,9 @@ describe('bin/review-boss: the update loop', () => {
       'vite build --logLevel warn',
       'tsx server/main.ts --port 4567 --no-open launcher=1',
     ]);
+    expect(marker()).toBe('npm ci #1');
+    expect(leftovers()).toEqual([]);
+    expect(await porcelain()).toBe('');
   });
 
   it('rolls back to the previous release when update.sh fails after moving HEAD', async () => {
@@ -207,16 +230,64 @@ describe('bin/review-boss: the update loop', () => {
     });
     // update.sh's own output, then the rollback's, in the one log.
     expect(updateLog()).toMatch(
-      /Updating to v0\.2\.0[\s\S]*npm ERR! stub failure[\s\S]*added 0 packages/,
+      /Updating to v0\.2\.0[\s\S]*npm ERR! stub failure[\s\S]*Restoring the previous dependencies/,
     );
+    // One npm call, and it failed (offline, cold cache): going back needs no network. The
+    // restarted server runs from the dependencies update.sh set aside, not from a reinstall.
     expect(stubCalls()).toEqual([
       'vite build --logLevel warn',
       'tsx server/main.ts --port 4567 launcher=1',
       'npm ci --no-audit --no-fund',
-      'npm ci --no-audit --no-fund',
       'vite build --logLevel warn',
       'tsx server/main.ts --port 4567 --no-open launcher=1',
     ]);
+    expect(marker()).toBe('original');
+    expect(leftovers()).toEqual([]);
+    expect(await porcelain()).toBe('');
+  });
+
+  it('goes back without npm when the build fails after a successful install', async () => {
+    setTarget('v0.2.0');
+
+    // vite call 1 is the startup build, call 2 update.sh's.
+    const { status } = launch({ env: { STUB_VITE_FAIL_AT: '2' } });
+
+    expect(status).toBe(0);
+    expect(await headTag()).toBe('v0.1.0');
+    expect(result()).toMatchObject({ status: 'failed', version: '0.2.0' });
+    expect(stubCalls().filter((c) => c.startsWith('npm '))).toHaveLength(1);
+    expect(marker()).toBe('original');
+    expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
+    expect(leftovers()).toEqual([]);
+  });
+
+  it('falls back to npm ci when there was nothing to set aside', async () => {
+    setTarget('v0.2.0');
+
+    const { status } = launch({ env: { STUB_FIRST_RM_MODULES: '1', STUB_NPM_FAILS: '1' } });
+
+    expect(status).toBe(0);
+    expect(await headTag()).toBe('v0.1.0');
+    expect(result()).toMatchObject({ status: 'failed', version: '0.2.0' });
+    expect(stubCalls().filter((c) => c.startsWith('npm '))).toEqual([
+      'npm ci --no-audit --no-fund',
+      'npm ci --no-audit --no-fund',
+    ]);
+    expect(marker()).toBe('npm ci #2');
+    expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
+  });
+
+  it('never restores a copy left by an earlier update', async () => {
+    setTarget('v0.2.0');
+    mkdirSync(join(clone, '.update-backup', 'node_modules'), { recursive: true });
+    writeFileSync(join(clone, '.update-backup', 'node_modules', '.marker'), 'stale\n');
+
+    const { status } = launch({ env: { STUB_NPM_FAILS: '1' } });
+
+    expect(status).toBe(0);
+    expect(await headTag()).toBe('v0.1.0');
+    expect(marker()).toBe('original');
+    expect(leftovers()).toEqual([]);
   });
 
   it("doesn't reinstall when update.sh failed before moving HEAD", async () => {
@@ -237,12 +308,14 @@ describe('bin/review-boss: the update loop', () => {
       'tsx server/main.ts --port 4567 launcher=1',
       'tsx server/main.ts --port 4567 --no-open launcher=1',
     ]);
+    expect(marker()).toBe('original');
   });
 
   it('stops, pointing at the log, when going back fails too', () => {
     setTarget('v0.2.0');
 
-    const { status, output } = launch({ env: { STUB_NPM_FAILS: '2' } });
+    // update.sh's install fails, then the rollback's build (vite call 1 is the startup build).
+    const { status, output } = launch({ env: { STUB_NPM_FAILS: '1', STUB_VITE_FAIL_AT: '2' } });
 
     expect(status).not.toBe(0);
     expect(output).toContain(`see ${join(rbHome, 'update.log')}`);
@@ -345,6 +418,7 @@ describe('bin/review-boss: signals', () => {
     expect(await headTag()).toBe('v0.1.0');
     expect(result()).toMatchObject({ status: 'failed', version: '0.2.0' });
     expect(stubCalls().at(-1)).toBe('tsx server/main.ts --port 4567 --no-open launcher=1');
+    expect(marker()).toBe('original');
   });
 
   it("on Ctrl-C while the server runs, the server gets it once and its exit code is the launcher's", async () => {

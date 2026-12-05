@@ -2,6 +2,8 @@ import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
   copyFileSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -67,19 +69,34 @@ beforeEach(async () => {
 
   const stubs = join(tmp, 'stubs');
   mkdirSync(stubs);
+  const modules = join(tmp, 'modules'); // what the npm stub installs
+  // Each stub counts its calls in tmp: anything in the clone would make the tree dirty.
+  const count = (name: string) => {
+    const file = join(tmp, name + '.count');
+    return `n=$(cat "${file}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "${file}"\n`;
+  };
   executable(
     join(stubs, 'gh'),
     '#!/bin/sh\necho "gh $*" >> "$STUB_LOG"\n[ -n "$STUB_RELEASE" ] || { echo "release not found" >&2; exit 1; }\necho "$STUB_RELEASE"\n',
   );
+  // Like the real npm ci: it empties node_modules first, then installs (a copy of the template in
+  // tmp, with a marker naming the call) or fails, leaving node_modules empty.
   executable(
     join(stubs, 'npm'),
-    '#!/bin/sh\necho "npm $*" >> "$STUB_LOG"\necho "added 0 packages"\nexit "${STUB_NPM_EXIT:-0}"\n',
+    `#!/bin/sh\necho "npm $*" >> "$STUB_LOG"\n${count('npm')}` +
+      'rm -rf node_modules && mkdir node_modules\necho "added 0 packages"\n' +
+      '[ "${STUB_NPM_EXIT:-0}" = 0 ] || exit "$STUB_NPM_EXIT"\n' +
+      `cp -R "${modules}/." node_modules/ && echo "npm ci #$n" > node_modules/.marker\n`,
   );
-  mkdirSync(join(clone, 'node_modules', '.bin'), { recursive: true });
+  mkdirSync(join(modules, '.bin'), { recursive: true });
   executable(
-    join(clone, 'node_modules', '.bin', 'vite'),
-    '#!/bin/sh\necho "vite $*" >> "$STUB_LOG"\nmkdir -p web/dist && echo built > web/dist/index.html\n',
+    join(modules, '.bin', 'vite'),
+    `#!/bin/sh\necho "vite $*" >> "$STUB_LOG"\n${count('vite')}` +
+      'if [ "$n" = "${STUB_VITE_FAIL_AT:-0}" ]; then echo "vite stub failure" >&2; exit 1; fi\n' +
+      'mkdir -p web/dist && echo built > web/dist/index.html\n',
   );
+  cpSync(modules, join(clone, 'node_modules'), { recursive: true });
+  writeFileSync(join(clone, 'node_modules', '.marker'), 'original\n');
   writeFileSync(join(tmp, 'gitconfig'), '');
   writeFileSync(stubLog, '');
 });
@@ -107,6 +124,14 @@ function update({ args = [], env = {} }: { args?: string[]; env?: Record<string,
 const stubCalls = () => readFileSync(stubLog, 'utf8').trim().split('\n').filter(Boolean);
 const headTag = () => runGit(clone, 'describe', '--exact-match', '--tags', 'HEAD');
 const updateLog = () => readFileSync(join(rbHome, 'update.log'), 'utf8');
+// Which install a node_modules came from (see the npm stub), or null when there is none.
+const marker = (dir = 'node_modules') => {
+  const file = join(clone, dir, '.marker');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim() : null;
+};
+const leftovers = () =>
+  ['.update-backup', '.update-trash'].filter((d) => existsSync(join(clone, d)));
+const porcelain = () => runGit(clone, 'status', '--porcelain');
 
 describe('scripts/update.sh', () => {
   it('moves to the latest release from gh, not the newest tag, then installs and builds', async () => {
@@ -119,6 +144,9 @@ describe('scripts/update.sh', () => {
       'npm ci --no-audit --no-fund',
       'vite build --logLevel warn',
     ]);
+    expect(marker()).toBe('npm ci #1');
+    expect(leftovers()).toEqual([]);
+    expect(await porcelain()).toBe('');
   });
 
   it('asks github.com for the latest release even when GH_HOST names another host', async () => {
@@ -154,6 +182,38 @@ describe('scripts/update.sh', () => {
 
     expect(status).not.toBe(0);
     expect(stubCalls().some((c) => c.startsWith('vite '))).toBe(false);
+  });
+
+  it('a failed install leaves the previous dependencies set aside, and the tree clean', async () => {
+    const { status } = update({ env: { STUB_NPM_EXIT: '1' } });
+
+    expect(status).not.toBe(0);
+    expect(await headTag()).toBe('v0.2.0'); // going back is the launcher's job
+    expect(marker('.update-backup/node_modules')).toBe('original');
+    expect(await porcelain()).toBe('');
+  });
+
+  it('the next update clears what an unfinished one left behind', async () => {
+    update({ env: { STUB_NPM_EXIT: '1' } }); // leaves .update-backup
+    mkdirSync(join(clone, '.update-trash', 'node_modules'), { recursive: true });
+    writeFileSync(join(clone, '.update-trash', 'node_modules', 'x'), '');
+
+    const { status } = update({ args: ['v0.3.0'] });
+
+    expect(status).toBe(0);
+    expect(await headTag()).toBe('v0.3.0');
+    expect(marker()).toBe('npm ci #2');
+    expect(leftovers()).toEqual([]);
+  });
+
+  // The launcher goes back (and restores) only when HEAD moved, so a copy made without moving
+  // it would never be put back.
+  it('sets nothing aside when the release is already checked out', async () => {
+    const { status } = update({ args: ['v0.1.0'], env: { STUB_NPM_EXIT: '1' } });
+
+    expect(status).not.toBe(0);
+    expect(await headTag()).toBe('v0.1.0');
+    expect(leftovers()).toEqual([]);
   });
 
   it('exits non-zero when gh has no latest release', async () => {

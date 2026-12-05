@@ -18,8 +18,9 @@ import { SessionLog } from './sessionLog';
 // hcRun.ts, the claude it starts hcClaude.ts. See docs/adr/0002-hc-runner.md.
 
 // A run's cleanup goes on after its last event: its terminal ended, folder trust given back,
-// session log and run dir deleted. `settled` waits for the cleanups under way and leaves running
-// runs alone; `close` (server shutdown) cancels what is still running, then waits the same way.
+// session log and run dir deleted. `settled` waits for the launches and cleanups under way and
+// leaves running runs alone; `close` (server shutdown) cancels what is still running, then waits
+// the same way.
 export function createHcRunner(
   opts: HcRunnerOptions,
 ): AgentRunner & { settled(): Promise<void>; close(): Promise<void> } {
