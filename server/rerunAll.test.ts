@@ -12,7 +12,12 @@ import type { SessionDiagram } from './review/sessionDiagram';
 import type { AgentRun } from './review/storedRuns';
 import { fakeClaude, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, type FixtureRepo, makeFixtureRepo } from './testing/fixtures';
+import {
+  createSessionAndWait,
+  type FixtureRepo,
+  makeFixtureRepo,
+  testAppDir,
+} from './testing/fixtures';
 
 // #33 Re-run everything: one action re-runs every reviewer (built-in + extra) and regenerates
 // the diagram, optionally rebuilding the cached base architecture map.
@@ -76,6 +81,7 @@ function setup() {
     );
   };
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),

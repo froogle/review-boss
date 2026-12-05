@@ -160,8 +160,9 @@ function stubApi() {
         ...body,
       });
     }
-    if (url === '/api/sessions/1/drafts' || url === '/api/sessions/1/review-threads')
-      return Response.json([]);
+    if (url === '/api/sessions/1/drafts') return Response.json([]);
+    if (url === '/api/sessions/1/review-threads')
+      return Response.json({ threads: [], toAnswer: [], error: null });
     return new Response('not found', { status: 404 });
   });
   vi.stubGlobal('fetch', fetchMock);

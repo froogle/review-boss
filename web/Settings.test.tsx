@@ -23,6 +23,8 @@ interface Saved {
   fontScale: number;
   roots: string[];
   scanDepth: number;
+  checkForUpdates: boolean;
+  version: string;
 }
 
 // The JSON body the UI sent.
@@ -50,6 +52,8 @@ function stubApi(
     fontScale: 1,
     roots: ['/home/me/develops'],
     scanDepth: 3,
+    checkForUpdates: true,
+    version: '1.2.3',
     ...initial,
   };
   const puts: object[] = [];
@@ -139,6 +143,26 @@ describe('settings', () => {
 
     expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
     expect(document.activeElement).toBe(gear);
+  });
+
+  it('shows the running version', async () => {
+    stubApi({ version: '0.4.1' });
+    render(<App />);
+    const dialog = await openSettings();
+    expect(await within(dialog).findByText('review-boss v0.4.1')).toBeTruthy();
+  });
+
+  it('turns update checks off and saves it', async () => {
+    const { puts } = stubApi();
+    render(<App />);
+    const dialog = await openSettings();
+    const box = await within(dialog).findByRole('checkbox', { name: 'Check for updates' });
+    expect(box).toHaveProperty('checked', true);
+
+    await userEvent.click(box);
+
+    expect(box).toHaveProperty('checked', false);
+    await waitFor(() => expect(puts).toEqual([{ checkForUpdates: false }]));
   });
 
   it('is on the PR picker too', async () => {

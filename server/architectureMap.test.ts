@@ -19,6 +19,7 @@ import {
   type FixtureRepo,
   makeFixtureRepo,
   runGit,
+  testAppDir,
 } from './testing/fixtures';
 
 // Spec §7 Caching: the base architecture map is cached per repo + base SHA; later sessions
@@ -95,6 +96,7 @@ function setup(baseEvents = withResult(cartographerSample, { structured_output: 
   };
   const clock = { now: new Date('2026-11-28T12:00:00.000Z') };
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),

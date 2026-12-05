@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { consolidationSpec } from '../consolidation';
 import { explainSpec } from '../explain';
@@ -202,9 +202,11 @@ describe('hc AgentRunner', () => {
       expect.arrayContaining(['--bg', '--no-parent', '--no-notify', '--label', 'pr=7']),
     );
     // The terminal is ended and removed once the result is in, and the event stream closed.
-    expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
-    expect(hc.calls).toContainEqual(['hc', 'rm', 'review-7-security', '--json']);
-    expect(hc.openStreams()).toBe(0);
+    await vi.waitFor(() => {
+      expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
+      expect(hc.calls).toContainEqual(['hc', 'rm', 'review-7-security', '--json']);
+      expect(hc.openStreams()).toBe(0);
+    });
   });
 
   it('still succeeds when hc events exits right after done, while findings.json is read', async () => {
@@ -695,8 +697,9 @@ describe('hc AgentRunner', () => {
       error: expect.stringContaining(message) as unknown,
     });
     expect(events.some((e) => e.type === 'result')).toBe(false);
-    await new Promise((r) => setTimeout(r, 10));
-    expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
+    await vi.waitFor(() =>
+      expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']),
+    );
   });
 
   it('kills the terminal and removes the run dir on timeout', async () => {
@@ -714,10 +717,12 @@ describe('hc AgentRunner', () => {
       status: 'error',
       error: 'Timed out after 0 min',
     });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
-    expect(hc.terminals.has('review-7-security')).toBe(false);
-    expect(existsSync(dir)).toBe(false);
+    // Cleanup goes on after the last event, so wait for it rather than for a fixed time.
+    await vi.waitFor(() => {
+      expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
+      expect(hc.terminals.has('review-7-security')).toBe(false);
+      expect(existsSync(dir)).toBe(false);
+    });
   });
 
   it('close cancels what is still running and waits until its terminal, trust and run dir are gone', async () => {
@@ -737,6 +742,27 @@ describe('hc AgentRunner', () => {
     expect(readdirSync(runsDir)).toEqual([]);
   });
 
+  it('settled waits until the runs that ended are cleaned up, and leaves running ones alone', async () => {
+    let second: HcRun | undefined;
+    const { hc, runner, runsDir, spec } = setup((run) => {
+      if (run.name.endsWith('security')) {
+        ok(run);
+        return;
+      }
+      second = run;
+      run.status('working');
+    });
+    const other = runner.start(spec, { ...input, name: 'review-7-domain' });
+    await vi.waitFor(() => expect(second).toBeDefined());
+    await collect(runner.start(spec, input).events);
+    await runner.settled();
+    expect(hc.calls).toContainEqual(['hc', 'rm', 'review-7-security', '--json']);
+    expect(readdirSync(runsDir)).toHaveLength(1); // the running one's
+    expect(hc.calls.some((c) => c[2] === 'review-7-domain' && c[1] === 'kill')).toBe(false);
+    runner.cancel(other);
+    await runner.close();
+  });
+
   it('kills the terminal on cancel', async () => {
     const { hc, runner, spec } = setup((run) => run.status('working'));
     const handle = runner.start(spec, input);
@@ -746,9 +772,10 @@ describe('hc AgentRunner', () => {
       if (e.type === 'status' && e.status === 'working') runner.cancel(handle);
     }
     expect(seen.at(-1)).toEqual({ type: 'status', status: 'error', error: 'Cancelled' });
-    await new Promise((r) => setTimeout(r, 10));
-    expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
-    expect(hc.openStreams()).toBe(0);
+    await vi.waitFor(() => {
+      expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
+      expect(hc.openStreams()).toBe(0);
+    });
   });
 
   it("replaces a terminal of the same name left from this worktree, but not someone else's", async () => {
@@ -785,26 +812,28 @@ describe('hc AgentRunner', () => {
       const { runner, spec } = setup(trusting(acceptTrust), { userHome: home });
       const events = await collect(runner.start(spec, input).events);
       expect(events.at(-1)).toEqual({ type: 'status', status: 'done' });
-      await new Promise((r) => setTimeout(r, 20));
-      expect(config()).toEqual({
-        numStartups: 3,
-        projects: { '/other': { hasTrustDialogAccepted: true } },
-      });
+      await vi.waitFor(() =>
+        expect(config()).toEqual({
+          numStartups: 3,
+          projects: { '/other': { hasTrustDialogAccepted: true } },
+        }),
+      );
     });
 
     it('takes back only the trust flag from an entry that was there, untrusted, before the run', async () => {
       const { home, project, acceptTrust } = tempHome({ '/repo': { allowedTools: [] } });
       const { runner, spec } = setup(trusting(acceptTrust), { userHome: home });
       await collect(runner.start(spec, input).events);
-      await new Promise((r) => setTimeout(r, 20));
-      expect(project('/repo')).toEqual({ allowedTools: [], lastCost: 0.01 });
+      await vi.waitFor(() =>
+        expect(project('/repo')).toEqual({ allowedTools: [], lastCost: 0.01 }),
+      );
     });
 
     it('leaves a repo the user had already trusted as it is', async () => {
       const { home, project } = tempHome({ '/repo': { hasTrustDialogAccepted: true } });
       const { runner, spec } = setup(ok, { userHome: home });
       await collect(runner.start(spec, input).events);
-      await new Promise((r) => setTimeout(r, 20));
+      await runner.settled();
       expect(project('/repo')).toEqual({ hasTrustDialogAccepted: true });
     });
 
@@ -823,14 +852,15 @@ describe('hc AgentRunner', () => {
         { userHome: home },
       );
       const other = runner.start(spec, { ...input, name: 'review-7-domain' });
+      // The other run holds its trust claim once it is running: only then start the first.
+      await vi.waitFor(() => expect(second).toBeDefined());
       await collect(runner.start(spec, input).events);
-      await new Promise((r) => setTimeout(r, 20));
+      await runner.settled();
       expect(project('/repo')).toMatchObject({ hasTrustDialogAccepted: true });
       if (!second) throw new Error('the second run did not start');
       ok(second);
       await collect(other.events);
-      await new Promise((r) => setTimeout(r, 20));
-      expect(project('/repo')).toBeUndefined();
+      await vi.waitFor(() => expect(project('/repo')).toBeUndefined());
     });
   });
 
@@ -865,7 +895,7 @@ describe('hc AgentRunner', () => {
       });
       const handle = dead.start(securitySpec, input);
       await working;
-      await new Promise((r) => setTimeout(r, 20));
+      await dead.settled();
       expect(project('/repo')).toMatchObject({ hasTrustDialogAccepted: true });
 
       const ours = before.terminals.get('review-7-security');
@@ -957,13 +987,14 @@ describe('hc AgentRunner', () => {
       });
       const events = await collect(runner.start(securitySpec, input).events);
       expect(events.find((e) => e.type === 'result')).toMatchObject({ model: 'claude-haiku-5-5' });
-      await new Promise((r) => setTimeout(r, 20));
-      expect(config()).toEqual({
-        numStartups: 3,
-        projects: { '/other': { hasTrustDialogAccepted: true } },
+      await vi.waitFor(() => {
+        expect(config()).toEqual({
+          numStartups: 3,
+          projects: { '/other': { hasTrustDialogAccepted: true } },
+        });
+        expect(existsSync(join(configDir, 'projects', '-work-pr-1'))).toBe(true);
+        expect(readdirSync(join(configDir, 'projects', '-work-pr-1'))).toEqual([]);
       });
-      expect(existsSync(join(configDir, 'projects', '-work-pr-1'))).toBe(true);
-      expect(readdirSync(join(configDir, 'projects', '-work-pr-1'))).toEqual([]);
       const run = hcRunCall(hc);
       const argv = run.slice(run.indexOf('--') + 1);
       expect(argv.slice(0, argv.indexOf('claude'))).toContain(`CLAUDE_CONFIG_DIR=${configDir}`);
@@ -1083,8 +1114,7 @@ describe('hc AgentRunner', () => {
         },
         model: 'claude-haiku-5-5',
       });
-      await new Promise((r) => setTimeout(r, 20));
-      expect(existsSync(path)).toBe(false);
+      await vi.waitFor(() => expect(existsSync(path)).toBe(false));
     });
 
     it.each([
@@ -1113,8 +1143,9 @@ describe('hc AgentRunner', () => {
         status: 'error',
         error: expect.stringContaining(`Refusing to run: ${message}`) as unknown,
       });
-      await new Promise((r) => setTimeout(r, 20));
-      expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']);
+      await vi.waitFor(() =>
+        expect(hc.calls).toContainEqual(['hc', 'kill', 'review-7-security', '--json']),
+      );
     });
   });
 });

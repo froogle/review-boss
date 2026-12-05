@@ -38,10 +38,26 @@ review-boss is a local web app for reviewing GitHub pull requests (or your own u
 ```sh
 git clone https://github.com/froogle/review-boss.git
 cd review-boss
+scripts/update.sh
 scripts/install.sh
 ```
 
-`scripts/install.sh` checks the prerequisites, runs `npm ci`, builds the UI and links `~/.local/bin/review-boss` to `bin/review-boss` in the checkout (it warns if `~/.local/bin` is not on your PATH). No root needed. Re-run it after `git pull` to update; `scripts/install.sh --uninstall` removes the launcher and leaves your data in `~/.review-boss` alone.
+`scripts/update.sh` moves the checkout to the latest release (it needs `gh`, logged in). `scripts/install.sh` checks the prerequisites, runs `npm ci`, builds the UI and links `~/.local/bin/review-boss` to `bin/review-boss` in the checkout (it warns if `~/.local/bin` is not on your PATH). No root needed. `scripts/install.sh --uninstall` removes the launcher and leaves your data in `~/.review-boss` alone. To update later, see [Updating](#updating).
+
+## Updating
+
+Stop review-boss, then in the checkout run:
+
+```sh
+scripts/update.sh          # the latest release
+scripts/update.sh v0.2.0   # a specific release, e.g. to go back one
+```
+
+It fetches the release tags, checks out the release, runs `npm ci` and builds the UI, and writes its output to `~/.review-boss/update.log` (in `REVIEW_BOSS_HOME` when set). It refuses to run when the checkout has uncommitted changes, so it can't overwrite your edits. If it fails, it keeps your previous dependencies in `.update-backup/` until the next run. Start `review-boss` again when it's done.
+
+If you cloned `main` before releases existed, your checkout has no `scripts/update.sh` yet: run `git pull` once, then `scripts/update.sh`. From then on you get the update banner.
+
+When a newer release is out, a banner says so. It offers an **Update & restart** button when review-boss was started with the `review-boss` command and the checkout is a clean copy of its release (HEAD at the `v<version>` tag, no local changes). Otherwise the banner says why and points at `scripts/update.sh`. The button waits while agents are running. It restarts review-boss into the new release and the page reloads when it's back. If the update fails, review-boss goes back to the previous release and the banner names the log. In releases after v0.1.1, going back doesn't need the network. If you started review-boss from v0.1.1 or earlier, going back still reinstalls the dependencies and needs the network until you next start review-boss by hand. See [ADR 0006](docs/adr/0006-self-update-via-the-launcher.md).
 
 ## Usage
 
@@ -49,6 +65,7 @@ scripts/install.sh
 review-boss                     # start the server and open the browser
 review-boss --host 127.0.0.1    # only reachable from this machine
 review-boss --port 5000 --no-open
+review-boss --version           # print the version
 review-boss --help
 ```
 
@@ -57,6 +74,7 @@ review-boss --help
 | `--host <addr>` | `0.0.0.0` (every interface) | Address to bind (env `HOST`)                                                                                                                                 |
 | `--port <n>`    | `4317`                      | Port (env `PORT`)                                                                                                                                            |
 | `--no-open`     |                             | Don't open the browser (env `REVIEW_BOSS_NO_OPEN`)                                                                                                           |
+| `--version`     |                             | Print the version and exit                                                                                                                                   |
 | `--rebuild`     |                             | Rebuild the UI before starting. The launcher already rebuilds when files under `web/`, `vite.config.ts` or `package-lock.json` are newer than the last build |
 
 At startup it prints the localhost URL and, when bound to every interface, each network URL.
@@ -72,11 +90,13 @@ At startup it prints the localhost URL and, when bound to every interface, each 
 
 **Reviewing your own changes**: after picking a repo choose **Review my changes**, pick a base (default: the merge-base with the remote's default branch) and start. review-boss snapshots your working tree into a commit object and reviews that; your branch, index, files and stash are never modified. **Refresh snapshot** picks up later edits, and **Export review** gives you the result as Markdown.
 
+**Updates**: when a newer release is out, a banner at the top of every page says so, with its release notes and **Skip this version**. See [Updating](#updating).
+
 Keyboard: `[` and `]` show or hide the left and right panels; Esc leaves the code view; with focus in the drafts panel, `a` / `d` accept / discard the current suggestion and `j` / `k` move between drafts.
 
 ## Configuration
 
-**Settings** (gear icon): theme, text size, repo folders to scan (saved folders replace `REVIEW_BOSS_ROOTS`) and scan depth.
+**Settings** (gear icon): theme, text size, repo folders to scan (saved folders replace `REVIEW_BOSS_ROOTS`), scan depth and **Check for updates** (on by default; when off, review-boss never asks GitHub for releases). The panel also shows the running version.
 
 **Environment variables**
 
@@ -136,6 +156,7 @@ Check every new interactive element has an accessible name and keyboard support.
 - **The PR can't rewrite its own rules.** Rules, `CLAUDE.md` / `AGENTS.md`, extra reviewers and `.pr-review/config.json` are read from the base commit, not the PR head. PR text, code and comments are treated as untrusted data in the prompts, and agent output is rendered without raw HTML or images.
 - **Your checkout is never touched.** PRs are reviewed in separate worktrees under `REVIEW_BOSS_HOME`; local mode snapshots your working tree without changing HEAD, the index, files or stash.
 - **Nothing is posted without you.** The review goes to GitHub only after the preview and your confirmation, as your `gh` user.
+- **Updates come from the official releases.** Update & restart installs only the latest GitHub release of froogle/review-boss, from its tag; tags aren't signed. Anyone who can reach the server can start that update, and the request is JSON-only, so a web page you visit can't. See [SECURITY.md](SECURITY.md) and [ADR 0006](docs/adr/0006-self-update-via-the-launcher.md).
 - **No authentication.** The server binds `0.0.0.0` by default so you can reach it from your other machines (e.g. over Tailscale), and anyone who can reach the port can use it, including posting reviews as you. Only run it on a trusted network, or pass `--host 127.0.0.1` to keep it local. It is a single-user tool.
 
 ## Contributing

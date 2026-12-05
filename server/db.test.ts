@@ -115,11 +115,12 @@ const REVIEW_COMMENTS_BEFORE_THREADS = `
 
 // How many migrations came after a ticket's: rewinding user_version by it re-runs that ticket's
 // migration and every later one (each later one needs its table as it was, too).
-const AFTER_22 = 5; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols; #88: agent_runs split
-const AFTER_23 = 3; // #42: node_chats; #69: explanations.symbols; #88: agent_runs split
-// Rewinding past #42, #69 and #88 re-creates node_chats and re-adds explanations.symbols and the
-// agent_runs split columns, so they go first.
+const AFTER_22 = 6; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols; #8: settings update columns; #88: agent_runs split
+const AFTER_23 = 4; // #42: node_chats; #69: explanations.symbols; #8: settings update columns; #88: agent_runs split
+// Rewinding past #42, #69, #8 and #88 re-creates node_chats and re-adds explanations.symbols, the
+// settings update columns and the agent_runs split columns, so all of them go first.
 const BEFORE_LATER = `DROP TABLE node_chats; ALTER TABLE explanations DROP COLUMN symbols;
+  ALTER TABLE settings DROP COLUMN check_for_updates; ALTER TABLE settings DROP COLUMN skipped_version;
   ALTER TABLE agent_runs DROP COLUMN fresh_input_tokens; ALTER TABLE agent_runs DROP COLUMN cache_read_tokens;
   ALTER TABLE agent_runs DROP COLUMN cache_creation_tokens; ALTER TABLE agent_runs DROP COLUMN num_turns;`;
 

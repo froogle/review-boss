@@ -19,7 +19,7 @@ import { parseJson } from './json';
 import type { AgentRun } from './review/storedRuns';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
 import { type FakeHc, fakeHc, type HcRun, writeSessionLog } from './testing/fakeHc';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 // The hc backend wired into the app (spec §6.8): runs go through hc terminals named
 // review-<pr>-<reviewer>, and "Open in terminal" attaches to the running one.
@@ -61,6 +61,7 @@ async function open(
   const hc = fakeHc(onRun);
   const opened: string[] = [];
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),

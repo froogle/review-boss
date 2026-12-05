@@ -14,6 +14,9 @@
   --sp-4: 16px;
   --sp-5: 24px;
   --sp-6: 32px;
+  /* Kept free at the right of the banner and of plain pages for the settings gear (36px wide,
+     --sp-3 from the edge), plus a gap. */
+  --gear-reserve: calc(var(--sp-3) + 36px + var(--sp-4));
 
   --radius-sm: 4px;
   --radius: 6px;
@@ -47,6 +50,11 @@ html,
 body,
 #root {
   height: 100%;
+}
+/* The update banner (when shown) takes its height from the screen below it, which fills the rest. */
+#root {
+  display: flex;
+  flex-direction: column;
 }
 
 body,
@@ -1564,7 +1572,8 @@ ul.diagram-legend > li + li {
   --rail-w: 272px;
   --drafts-w: 340px;
   --margin-w: 340px; /* the full-screen code view's draft margin */
-  height: 100vh;
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-rows: auto auto minmax(0, 1fr);
   background: var(--bg);
@@ -1619,6 +1628,29 @@ ul.diagram-legend > li + li {
   border-radius: 0;
   border-width: 0 0 1px;
   padding: var(--sp-2) var(--sp-4);
+}
+
+/* Full width across the top of every screen; the settings gear sits over its right end. */
+.update-banner {
+  flex: none;
+  margin: 0;
+  border-radius: 0;
+  border-width: 0 0 1px;
+  padding: var(--sp-2) var(--gear-reserve) var(--sp-2) var(--sp-4);
+}
+.update-banner > [role="alert"] {
+  margin: var(--sp-2) 0 0;
+}
+/* Update & restart (#11): a native modal <dialog>, like .post-dialog, until the server is back. */
+.update-overlay {
+  max-width: min(560px, 92vw);
+  padding: var(--sp-4);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 40px color-mix(in srgb, var(--shadow) 35%, transparent);
+}
+.update-overlay::backdrop {
+  background: color-mix(in srgb, var(--shadow) 45%, transparent);
 }
 
 .session-body {
@@ -1724,7 +1756,7 @@ ul.diagram-legend > li + li {
 }
 main.home {
   position: relative;
-  min-height: 100%;
+  flex: 1 0 auto;
   padding-bottom: calc(var(--sp-4) * 2 + var(--fs-xs) * 1.5);
 }
 main.home > .credit {
@@ -2733,7 +2765,7 @@ ul.rules-used code {
   box-shadow: none;
 }
 #root > main {
-  padding-right: calc(var(--sp-3) + 36px + var(--sp-4));
+  padding-right: var(--gear-reserve);
 }
 .settings-gear {
   display: grid;

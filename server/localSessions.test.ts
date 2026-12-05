@@ -22,7 +22,13 @@ import type { AgentRun } from './review/storedRuns';
 import type { Session } from './session';
 import { fakeClaude, loadTranscript } from './testing/fakeClaude';
 import { fakeGitHub } from './testing/fakeGitHub';
-import { type FixtureRepo, makeFixtureRepo, runGit, settleSession } from './testing/fixtures';
+import {
+  type FixtureRepo,
+  makeFixtureRepo,
+  runGit,
+  settleSession,
+  testAppDir,
+} from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -90,6 +96,7 @@ async function checkoutState() {
 async function openApp() {
   const github = fakeGitHub();
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,
@@ -239,6 +246,7 @@ describe('local sessions', () => {
     const spawn = fakeClaude({ events: loadTranscript('security-sample') });
     const github = fakeGitHub();
     const app = buildApp({
+      appDir: testAppDir,
       home,
       roots: [root],
       github,
@@ -272,6 +280,7 @@ describe('local sessions', () => {
   it("lists only the session's own drafts as prior issues, not another local session's (#21)", async () => {
     const spawn = fakeClaude({ events: loadTranscript('security-sample') });
     const app = buildApp({
+      appDir: testAppDir,
       home,
       roots: [root],
       github: fakeGitHub(),
@@ -397,6 +406,23 @@ describe('local sessions', () => {
       payload: { event: 'COMMENT', body: '', comments: [], summaryDraftIds: [] },
     });
     expect(post.statusCode).toBe(400);
+    const reply = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/reply`,
+      payload: { body: 'Done.' },
+    });
+    expect([reply.statusCode, reply.json()]).toEqual([
+      400,
+      { error: 'Not available when reviewing local changes' },
+    ]);
+    const resolve = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${id}/threads/PRRT_1/resolve`,
+    });
+    expect([resolve.statusCode, resolve.json()]).toEqual([
+      400,
+      { error: 'Not available when reviewing local changes' },
+    ]);
     expect(github.calls).toEqual([]);
     await app.close();
   });

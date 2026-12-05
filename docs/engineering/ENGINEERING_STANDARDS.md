@@ -110,7 +110,10 @@ cases apart; never `(e as Error)`.
 
 - Vitest. Server tests (`server/**/*.test.ts`, node) go through HTTP with `buildApp(...).inject`
   against a temp `home` and real git fixtures (`server/testing/fixtures.ts`), with fakes for
-  `claude`, `gh` and `hc`. UI tests (`web/**/*.test.tsx`, jsdom) stub `fetch`.
+  `claude`, `gh` and `hc`. UI tests (`web/**/*.test.tsx`, jsdom) stub `fetch`. Script tests
+  (`scripts/**/*.test.ts`, node) run a shell script as a subprocess in a temp clone, with stub
+  commands on `PATH` and their own `HOME`, so they never act on the real checkout. The Vite
+  config tests (`scripts/vite*.test.ts`) instead run Vite in-process with the app's own config.
 - Read inject responses with the server's own type: `res.json<Session>()`, or
   `res.json<unknown>()` when the value only goes to `expect`.
 - Test behaviour through public interfaces, not private helpers. A test that needs to reach
@@ -133,6 +136,21 @@ The TypeScript toolchain is unusual: `typescript` is an alias of `@typescript/ty
 them together; drop the alias once typescript-eslint supports the TypeScript 7 API. The alias is deliberately not
 named `@typescript/native`: typescript-estree declares an optional peer of that name, which
 npm 10 (bundled with Node 22) then tries to satisfy with a TypeScript 7.1 dev build.
+
+`monaco-editor` 0.58.0 depends on dompurify 3.4.17 (advisories GHSA-hrxw-jjj6-2g2j, high, and
+GHSA-qm7q-q8h9-jg8q, moderate) in two ways, and both are replaced:
+
+- `overrides` in package.json forces the npm `dompurify` to `^3.5.0`. This is what
+  `npm run audit:security` checks.
+- monaco also vendors its own copy (`esm/vs/base/browser/dompurify/dompurify.js`), which is the
+  one the UI would run. The `use-npm-dompurify` plugin in vite.config.ts makes monaco's import
+  of that copy load the npm `dompurify` instead, in the build (`plugins`) and in `npm run dev`
+  (the dependency optimizer's `rolldownOptions.plugins`). `scripts/viteConfig.test.ts` (build)
+  and `scripts/viteDevDompurify.test.ts` (dev pre-bundle) fail if either stops applying.
+  Because the plugin loads it, `dompurify` is also a direct dependency, at the same `^3.5.0`.
+
+Drop all three (the override, the plugin and the direct dependency) once `monaco-editor` vendors
+DOMPurify 3.5.0 or later. `npm run smoke:monaco` checks the editors after either change.
 
 ## Security
 

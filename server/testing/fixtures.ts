@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { FastifyInstance } from 'fastify';
 
@@ -81,6 +82,9 @@ export async function makeFixtureRepo(
 }
 
 export const runGit = git;
+
+// `appDir` for tests that don't look at the version: this review-boss checkout.
+export const testAppDir = fileURLToPath(new URL('../..', import.meta.url));
 
 // The part of a Fastify app (or `buildApp`'s result) the helpers below use.
 type Injector = Pick<FastifyInstance, 'inject'>;

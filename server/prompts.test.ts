@@ -14,7 +14,12 @@ import type { AgentRun } from './review/storedRuns';
 import type { Session } from './session';
 import { fakeClaude, loadTranscript } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo, settleSession } from './testing/fixtures';
+import {
+  createSessionAndWait,
+  makeFixtureRepo,
+  settleSession,
+  testAppDir,
+} from './testing/fixtures';
 
 // An agent's prompt as a session would send it (#45): GET /api/sessions/:id/agents/:key/prompt,
 // and the session's repo's prompt override for it: PUT (save) and DELETE (reset) at the same URL.
@@ -57,7 +62,13 @@ function recordingApp() {
   mkdirSync(root, { recursive: true });
   const pr = { title: 'Change', additions: 1, changedFiles: 1 };
   const github = fakeGitHub({ prs: [fakePr(pr), fakePr({ ...pr, number: 8 })] });
-  const app = buildApp({ home: join(tmp, 'home'), roots: [root], github, runner });
+  const app = buildApp({
+    appDir: testAppDir,
+    home: join(tmp, 'home'),
+    roots: [root],
+    github,
+    runner,
+  });
   const openPr = async (
     name: string,
     { number = 7, baseFiles = {} }: { number?: number; baseFiles?: Record<string, string> } = {},

@@ -14,7 +14,7 @@ import { saveSessionDiagram } from './review/sessionDiagram';
 import type { AgentRun } from './review/storedRuns';
 import { fakeClaude, type FakeScript, loadTranscript } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 // The four built-in reviewers (spec §6.1/§6.2) and per-repo .pr-review/config.json (§5, §6.6, §6.7).
 
@@ -73,7 +73,7 @@ async function openSession({
       }
     },
   });
-  const app = buildApp({ home, roots: [root], github: prGitHub(), runner });
+  const app = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub(), runner });
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: fixture.path } });
   return { app, spawn, specs, session: await createSessionAndWait(app, fixture.path, 7) };
 }

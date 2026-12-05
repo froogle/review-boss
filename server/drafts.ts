@@ -248,6 +248,15 @@ export function setDraftState(
   return getDraft(db, sessionId, id);
 }
 
+// Discards every unposted (suggested or accepted) follow-up on the thread, in any session: the node
+// id names one GitHub thread (#82). Posted ones stay; they are on GitHub.
+export function discardFollowUps(db: Db, threadNodeId: string): void {
+  db.prepare(
+    `UPDATE drafts SET state = 'discarded'
+     WHERE follow_up_thread_id = ? AND state IN ('suggested', 'accepted')`,
+  ).run(threadNodeId);
+}
+
 // What a suppressed draft repeats (#22); null for any other draft. The linked draft is read by id
 // alone (it may be in another session of the PR); the thread from the draft's session's copy.
 export function describeDuplicate(db: Db, d: Draft): Duplicate | null {

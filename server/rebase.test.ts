@@ -20,6 +20,7 @@ import {
   type FixtureRepo,
   makeFixtureRepo,
   runGit,
+  testAppDir,
 } from './testing/fixtures';
 
 let tmp: string;
@@ -87,6 +88,7 @@ async function openSession(opts: { scripts?: FakeScript[] } = {}) {
   };
   const github = fakeGitHub({ prs: [fakePr({ additions: 10, changedFiles: 1 })] });
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,

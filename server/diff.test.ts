@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app';
 import { type DiffRange, listChangedFiles, readHeadFile } from './diff';
 import { fakeGitHub } from './testing/fakeGitHub';
-import { createSessionAndWait, type FixtureOptions, makeFixtureRepo } from './testing/fixtures';
+import {
+  createSessionAndWait,
+  type FixtureOptions,
+  makeFixtureRepo,
+  testAppDir,
+} from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -27,7 +32,7 @@ afterEach(() => {
 // Opens a session on a fixture PR and returns the app plus the session id.
 async function openSession(fixtureOpts?: FixtureOptions) {
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'), 7, fixtureOpts);
-  const app = buildApp({ home, roots: [root], github: fakeGitHub() });
+  const app = buildApp({ appDir: testAppDir, home, roots: [root], github: fakeGitHub() });
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: fixture.path } });
   const session = await createSessionAndWait(app, fixture.path, 7);
   return { app, id: session.id, fixture };
