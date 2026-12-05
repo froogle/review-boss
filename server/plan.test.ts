@@ -8,6 +8,7 @@ import { buildApp } from './app';
 import { type Db, openDb } from './db';
 import { type Exec, exec as realExec } from './exec';
 import { ConfigError } from './review/config';
+import { FOLLOW_UP } from './review/followUp';
 import { reviewPlan } from './review/plan';
 import type { AgentRun } from './review/storedRuns';
 import { getSession } from './sessions';
@@ -117,6 +118,26 @@ describe('reviewPlan', () => {
     expect(briefs[4]?.spec.systemPrompt).toMatch(/^You are the Accessibility reviewer/);
     expect(briefs[5]?.prompt).toMatch(/^Map the system around pull request #7/);
     expect(briefs[3]?.rules.missing).toMatch(/No domain rules found/);
+  });
+
+  it('gives the reviewers, the Cartographer and the follow-up agent the diff in their prompt as data too (#90)', async () => {
+    const { db, github, exec, session } = await openSession();
+    const plan = await reviewPlan({ db, exec, github }, session);
+    const briefs = await Promise.all([...plan.agents, FOLLOW_UP].map((a) => plan.brief(a)));
+    const { stdout } = await realExec(
+      'git',
+      ['diff', '-M', '--no-color', '--no-ext-diff', session.baseSha, session.headSha, '--', '.'],
+      { cwd: session.repo },
+    );
+    const changed = (stdout.match(/^diff --git /gm) ?? []).length;
+    expect(changed).toBeGreaterThan(0);
+    for (const { diff: d, prompt } of briefs) {
+      expect(d.diff).toBe(stdout);
+      expect(d.files).toHaveLength(changed);
+      expect(prompt.lastIndexOf(d.section)).toBeGreaterThan(0);
+      const entries = d.files.map((f) => `${f.entry}\n`);
+      for (const entry of entries) expect(d.section).toContain(entry);
+    }
   });
 
   it('reads the extra reviewers once, from the base commit, for agents, config and context', async () => {

@@ -326,6 +326,12 @@ const migrations: string[] = [
   // #8: update check preferences; NULL = default (check on, nothing skipped).
   `ALTER TABLE settings ADD COLUMN check_for_updates INTEGER;
    ALTER TABLE settings ADD COLUMN skipped_version TEXT`,
+  // #88: a run's input split (fresh, cache read, cache write) and turns (API messages); NULL =
+  // stored before #88, or no usage yet.
+  `ALTER TABLE agent_runs ADD COLUMN fresh_input_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN cache_read_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN cache_creation_tokens INTEGER;
+   ALTER TABLE agent_runs ADD COLUMN num_turns INTEGER;`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

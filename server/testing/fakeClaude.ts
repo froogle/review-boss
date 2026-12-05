@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 
 import type { SpawnAgent } from '../agents/spawn';
-import { type JsonObject, parseJsonObject } from '../json';
+import { isJsonObject, type JsonObject, parseJsonObject } from '../json';
 
 const FIXTURES = new URL('../../test/fixtures/claude/', import.meta.url);
 
@@ -30,6 +30,17 @@ export function loadFixtureSchema(): JsonObject {
 // Replaces the final `result` event's fields (e.g. structured_output) in a transcript.
 export function withResult(events: JsonObject[], patch: JsonObject): JsonObject[] {
   return events.map((e) => (e['type'] === 'result' ? { ...e, ...patch } : e));
+}
+
+// Gives a transcript one API message with `usage`: every assistant event carries its id and usage,
+// and the `result` event the same usage.
+export function withUsage(events: JsonObject[], usage: JsonObject): JsonObject[] {
+  return events.map((e) => {
+    if (e['type'] === 'result') return { ...e, usage };
+    if (e['type'] !== 'assistant') return e;
+    const message = isJsonObject(e['message']) ? e['message'] : {};
+    return { ...e, message: { ...message, id: 'msg_fake', usage } };
+  });
 }
 
 export interface FakeScript {

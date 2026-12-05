@@ -1,4 +1,4 @@
-import type { AgentSpec } from '../agents/runner';
+import type { AgentSpec, PromptDiff } from '../agents/runner';
 import type { Db } from '../db';
 import type { Draft } from '../drafts';
 import type { Exec } from '../exec';
@@ -19,7 +19,13 @@ import {
   readRepoConfig,
   type ReviewerConfig,
 } from './config';
-import { buildPrompt, gatherContext, type PushbackCheck, type ReviewContext } from './context';
+import {
+  buildPrompt,
+  gatherContext,
+  promptDiff,
+  type PushbackCheck,
+  type ReviewContext,
+} from './context';
 import type { DiagramOutput } from './diagram';
 import { discoverExtraReviewers, extraReviewerFile } from './extraReviewers';
 import {
@@ -50,6 +56,7 @@ export interface Brief<T> {
   config: ReviewerConfig | undefined; // the agent's entry in the repo config
   spec: AgentSpec<T>; // with that entry applied
   prompt: string;
+  diff: PromptDiff; // the diff in `prompt`, for a backend that sends it as files (#90)
   // The PR history as it stood before the run (#22): what the matching agent checks findings against.
   prior: PriorIssues;
 }
@@ -170,6 +177,7 @@ export async function reviewPlan(
         config: undefined,
         spec: followUpSpec({ ...agent, guidance: editablePart(started(agent).agent).text }),
         prompt: await followUpPrompt(ctx, session, pushback, readHead),
+        diff: promptDiff(ctx.diff, session),
         prior: { drafts: [], threads: [], restored: [] },
         pushback,
       };
@@ -182,6 +190,7 @@ export async function reviewPlan(
       config: config.config.reviewers[agent.key],
       spec: specOf(started(agent).agent),
       prompt: buildPrompt(ctx, session, agent.key, task),
+      diff: promptDiff(ctx.diff, session),
       prior: { drafts: ctx.priorDrafts, threads: ctx.threads, restored: ctx.restoredDrafts },
     };
   }

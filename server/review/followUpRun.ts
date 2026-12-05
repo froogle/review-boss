@@ -14,7 +14,7 @@ export async function runFollowUp(run: RunDriver, brief: FollowUpBrief): Promise
     run.finish();
     return;
   }
-  const r = await run.runAgent(brief.spec, brief.prompt);
+  const r = await run.runAgent(brief.spec, brief.prompt, { diff: brief.diff });
   if (!r) return;
   if ('error' in r) {
     run.fail(r.error);

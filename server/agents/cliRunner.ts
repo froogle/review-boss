@@ -86,7 +86,7 @@ function handleEvent(e: JsonObject, spec: AgentSpec, run: Run, liveUsage: Messag
       break;
     }
     case 'result': {
-      finishWithResult(e, run);
+      finishWithResult(e, run, liveUsage);
       break;
     }
     default:
@@ -115,12 +115,12 @@ function handleSystemEvent(e: JsonObject, spec: AgentSpec, run: Run) {
   }
 }
 
-// The result event: the final usage, then the run succeeds with its output or fails.
-function finishWithResult(e: JsonObject, run: Run) {
-  const tokens = tokenCounts(e['usage']);
+// The result event: the final usage, then the run succeeds with its output or fails. Input, its
+// split and turns come from the API messages (#88); output and cost from the result.
+function finishWithResult(e: JsonObject, run: Run, liveUsage: MessageUsage) {
   const usage: Usage = {
-    inputTokens: tokens.input,
-    outputTokens: tokens.output,
+    ...liveUsage.total(),
+    outputTokens: tokenCounts(e['usage']).output,
     costUsd: typeof e['total_cost_usd'] === 'number' ? e['total_cost_usd'] : null,
   };
   run.push({ type: 'usage', usage });

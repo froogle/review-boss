@@ -1,5 +1,12 @@
 import { errorMessage } from '../../shared/errors';
-import type { AgentHandle, AgentRunner, AgentSpec, TranscriptEntry, Usage } from '../agents/runner';
+import type {
+  AgentHandle,
+  AgentRunner,
+  AgentSpec,
+  PromptDiff,
+  TranscriptEntry,
+  Usage,
+} from '../agents/runner';
 import type { Db } from '../db';
 import type { Exec } from '../exec';
 import type { GitHub } from '../github';
@@ -34,7 +41,15 @@ export interface RunControl {
 
 export type Outcome<T> = { output: T; model: string | null; usage: Usage } | { error: string };
 
-export const NO_USAGE: Usage = { inputTokens: 0, outputTokens: 0, costUsd: null };
+export const NO_USAGE: Usage = {
+  inputTokens: 0,
+  freshInputTokens: 0,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
+  outputTokens: 0,
+  numTurns: 0,
+  costUsd: null,
+};
 
 // One agent run (row `id`) as it is driven: what a reviewer run (reviewerRun.ts) and a
 // Cartographer run (cartographerRun.ts) share. It writes nothing once the server stops or the
@@ -66,9 +81,14 @@ export class RunDriver {
         case 'usage': {
           const u = addUsage(prior, e.usage);
           this.update(
-            `input_tokens = ?, output_tokens = ?, cost_usd = ?`,
+            `input_tokens = ?, fresh_input_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?,
+             output_tokens = ?, num_turns = ?, cost_usd = ?`,
             u.inputTokens,
+            u.freshInputTokens,
+            u.cacheReadTokens,
+            u.cacheCreationTokens,
             u.outputTokens,
+            u.numTurns,
             u.costUsd,
           );
           continue;
@@ -177,11 +197,13 @@ export class RunDriver {
     spec: AgentSpec<T>,
     prompt: string,
     // `cwd`/`name`: the base-map phase runs in its own checkout, under its own terminal name.
+    // `diff`: the diff in `prompt`, for a backend that sends it as files (#90).
     {
       prior = NO_USAGE,
       cwd = this.session.worktreePath,
       name = spec.key,
-    }: { prior?: Usage; cwd?: string; name?: string } = {},
+      diff,
+    }: { prior?: Usage; cwd?: string; name?: string; diff?: PromptDiff } = {},
   ): Promise<Outcome<T> | undefined> {
     const { control, id, session } = this;
     if (control.isCancelled(id)) return undefined;
@@ -190,6 +212,7 @@ export class RunDriver {
       prompt,
       name: runName(session, name),
       labels: { pr: runLabel(session) },
+      ...(diff && { diff }),
     });
     control.addHandle(id, handle);
     const record = this.transcriptWriter(spec.key);
@@ -217,7 +240,11 @@ const ended = <T>(result: Outcome<T> | undefined): Outcome<T> =>
 
 const addUsage = (prior: Usage, u: Usage): Usage => ({
   inputTokens: prior.inputTokens + u.inputTokens,
+  freshInputTokens: prior.freshInputTokens + u.freshInputTokens,
+  cacheReadTokens: prior.cacheReadTokens + u.cacheReadTokens,
+  cacheCreationTokens: prior.cacheCreationTokens + u.cacheCreationTokens,
   outputTokens: prior.outputTokens + u.outputTokens,
+  numTurns: prior.numTurns + u.numTurns,
   costUsd: u.costUsd === null ? prior.costUsd : (prior.costUsd ?? 0) + u.costUsd,
 });
 

@@ -62,7 +62,15 @@ describe('CLI AgentRunner', () => {
         findings: expect.any(Array) as unknown,
         rulesUsed: expect.any(Array) as unknown,
       },
-      usage: { inputTokens: 4 + 6377 + 16_273, outputTokens: 2034, costUsd: 0.00245553 },
+      usage: {
+        inputTokens: 4 + 6377 + 16_273,
+        freshInputTokens: 4,
+        cacheReadTokens: 16_273,
+        cacheCreationTokens: 6377,
+        numTurns: 2,
+        outputTokens: 2034,
+        costUsd: 0.00245553,
+      },
       model: 'claude-haiku-5-5',
     });
     const { output } = result;
@@ -209,7 +217,15 @@ describe('CLI AgentRunner', () => {
       Number(u['cache_creation_input_tokens']);
     expect(usages[0]?.inputTokens).toBe(once);
     expect(usages[1]?.inputTokens).toBe(once);
-    expect(usages.at(-1)).toEqual({ inputTokens: 22_654, outputTokens: 2034, costUsd: 0.00245553 });
+    expect(usages.at(-1)).toEqual({
+      inputTokens: 22_654,
+      freshInputTokens: 4,
+      cacheReadTokens: 16_273,
+      cacheCreationTokens: 6377,
+      numTurns: 2,
+      outputTokens: 2034,
+      costUsd: 0.00245553,
+    });
   });
 
   it('fails closed when init reports tools beyond the allowlist', async () => {

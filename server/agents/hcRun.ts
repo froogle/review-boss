@@ -12,7 +12,7 @@ import {
   type ClaudePaths,
   type RunFiles,
   runFiles,
-  taskText,
+  taskFiles,
 } from './hcClaude';
 import { clearStale, ignoreFailure, runArgs, statusOf, terminalName } from './hcTerminal';
 import { DEFAULT_TOOLS, reviewerSettings } from './reviewerPolicy';
@@ -332,10 +332,13 @@ export class HcTerminalRun {
     run.succeed(output, this.log.usage(), this.log.model ?? this.spec.model);
   }
 
-  // Makes the run dir and task.md, then follows the run's events.
+  // Makes the run dir, its diff files and task.md, then follows the run's events.
   async start(): Promise<void> {
+    const { task, diffs } = taskFiles(this.spec, this.input, this.files);
     await mkdir(this.files.dir, { recursive: true });
-    await writeFile(this.files.task, taskText(this.spec, this.input.prompt, this.files.findings));
+    if (diffs.length > 0) await mkdir(this.files.diffDir);
+    for (const d of diffs) await writeFile(d.path, d.text);
+    await writeFile(this.files.task, task);
     if (this.run.finished) {
       // Cancelled or timed out while the run dir was being made: nothing else was started.
       await rm(this.files.dir, { recursive: true, force: true });

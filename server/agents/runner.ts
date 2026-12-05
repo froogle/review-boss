@@ -38,11 +38,25 @@ export interface AgentInput {
   // For backends that show the run somewhere (hc: the terminal name and labels). The CLI ignores them.
   name?: string;
   labels?: Record<string, string>;
+  // The diff `prompt` carries, for a backend that hands it over as files (hc, #90). The CLI ignores it.
+  diff?: PromptDiff;
+}
+
+// The changed-files list and diff inside a prompt, as data.
+export interface PromptDiff {
+  section: string; // that part of `prompt`, exactly as it appears there (its last occurrence)
+  files: { path: string; entry: string }[]; // per changed file, in list order: head path, its line in the list
+  note: string; // the rest of the section, as in `prompt`: the excluded list, why no diff is sent ('' if neither)
+  diff: string | null; // the raw combined `git diff` of `files`; null = stats only (§6.5)
 }
 
 export interface Usage {
-  inputTokens: number; // includes cache reads/writes
+  inputTokens: number; // fresh + cache read + cache write
+  freshInputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
   outputTokens: number;
+  numTurns: number; // API messages (distinct message ids)
   costUsd: number | null; // null while running (no live cost in the stream)
 }
 

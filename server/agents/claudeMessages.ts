@@ -42,21 +42,27 @@ function toolResultEntries(block: JsonObject): TranscriptEntry[] {
   ];
 }
 
-// The token counts of a usage object; input includes cache reads and writes.
-export function tokenCounts(usage: unknown): { input: number; output: number } {
+export interface TokenCounts {
+  fresh: number;
+  cacheRead: number;
+  cacheCreation: number;
+  output: number;
+}
+
+// The token counts of a usage object: input is split into fresh input, cache reads and cache writes.
+export function tokenCounts(usage: unknown): TokenCounts {
   return {
-    input:
-      tokens(usage, 'input_tokens') +
-      tokens(usage, 'cache_read_input_tokens') +
-      tokens(usage, 'cache_creation_input_tokens'),
+    fresh: tokens(usage, 'input_tokens'),
+    cacheRead: tokens(usage, 'cache_read_input_tokens'),
+    cacheCreation: tokens(usage, 'cache_creation_input_tokens'),
     output: tokens(usage, 'output_tokens'),
   };
 }
 
-// The usage of a run so far, summed over its API messages. One API message can arrive as
-// several assistant events, each repeating its usage, so the last one per message id counts.
+// The usage of a run so far, summed over its API messages (one turn each). One API message can
+// arrive as several assistant events, each repeating its usage, so the last one per message id counts.
 export class MessageUsage {
-  private readonly byId = new Map<string, { input: number; output: number }>();
+  private readonly byId = new Map<string, TokenCounts>();
 
   // Records the usage an assistant event carries; false if it carries none.
   add(event: JsonObject): boolean {
@@ -70,13 +76,25 @@ export class MessageUsage {
   }
 
   total(): Usage {
-    let inputTokens = 0;
-    let outputTokens = 0;
+    let fresh = 0;
+    let cacheRead = 0;
+    let cacheCreation = 0;
+    let output = 0;
     for (const u of this.byId.values()) {
-      inputTokens += u.input;
-      outputTokens += u.output;
+      fresh += u.fresh;
+      cacheRead += u.cacheRead;
+      cacheCreation += u.cacheCreation;
+      output += u.output;
     }
-    return { inputTokens, outputTokens, costUsd: null };
+    return {
+      inputTokens: fresh + cacheRead + cacheCreation,
+      freshInputTokens: fresh,
+      cacheReadTokens: cacheRead,
+      cacheCreationTokens: cacheCreation,
+      outputTokens: output,
+      numTurns: this.byId.size,
+      costUsd: null,
+    };
   }
 }
 

@@ -18,7 +18,15 @@ const spec: AgentSpec = {
   readOutput: (output) => ({ output }),
 };
 const input = { cwd: '/w', prompt: 'p' };
-const usage = { inputTokens: 1, outputTokens: 1, costUsd: 0 };
+const usage = {
+  inputTokens: 1,
+  freshInputTokens: 1,
+  cacheReadTokens: 0,
+  cacheCreationTokens: 0,
+  outputTokens: 1,
+  numTurns: 1,
+  costUsd: 0,
+};
 
 // A runner whose one run is driven by the test through `run`, as a backend drives it.
 function scriptedRunner() {

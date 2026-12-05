@@ -10,7 +10,7 @@ import type { RunDriver } from './runDriver';
 // A reviewer's run: one agent, then the matching agent (#22), then its findings stored and turned
 // into suggested drafts, or suppressed ones where they repeat a prior issue.
 export async function runReviewer(run: RunDriver, brief: Brief<ReviewResult>): Promise<void> {
-  const r = await run.runAgent(brief.spec, brief.prompt);
+  const r = await run.runAgent(brief.spec, brief.prompt, { diff: brief.diff });
   if (!r) return;
   if ('error' in r) {
     run.fail(r.error);

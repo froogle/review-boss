@@ -1,6 +1,7 @@
 import { matchesGlob } from 'node:path';
 
 import { errorMessage } from '../../shared/errors';
+import type { PromptDiff } from '../agents/runner';
 import type { Db } from '../db';
 import { type Draft, listPrHistory } from '../drafts';
 import type { Exec } from '../exec';
@@ -8,7 +9,14 @@ import { findRepo, type GitHub } from '../github';
 import { getReviewThreads, type ReviewThread, syncReviewThreads } from '../reviewThreads';
 import { reviewSubject, type Session } from '../session';
 import { largePrOptions, type RepoConfig } from './config';
-import { renderReviewDiff, type ReviewDiff, reviewDiff } from './largePr';
+import {
+  changedFileEntry,
+  excludedList,
+  largePrNote,
+  renderReviewDiff,
+  type ReviewDiff,
+  reviewDiff,
+} from './largePr';
 import { findPushback, type Pushback } from './pushback';
 import { type DiscoveredRules, discoverRules, type ReviewerRules } from './rules';
 
@@ -191,6 +199,23 @@ ${untrusted}
 }
 
 const FENCE = 'untrusted-pr-content';
+
+// Text as it goes inside the fence, unable to close it.
+const escape = (text: string) => text.replaceAll(FENCE, 'untrusted_pr_content');
+
+// The diff part of a reviewer or follow-up prompt, for backends that send it as files (#90): the
+// text as escaped in the prompt, and the raw diff.
+export function promptDiff(d: ReviewDiff, session: Session): PromptDiff {
+  const note = [excludedList(d), d.diff === null ? largePrNote(d, session) : '']
+    .filter((s) => s !== '')
+    .join('\n\n');
+  return {
+    section: escape(renderReviewDiff(d, session)),
+    files: d.files.map((f) => ({ path: f.path, entry: escape(changedFileEntry(f)) })),
+    note: escape(note),
+    diff: d.diff,
+  };
+}
 
 // Prior issues (#21): the PR history's decided drafts, then each GitHub review thread. A draft or
 // thread root is one short line; a thread's replies go in whole, indented under it (they say why a

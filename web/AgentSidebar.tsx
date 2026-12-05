@@ -2,7 +2,7 @@ import { type JSX, useEffect, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { AgentDetail } from './AgentDetail';
-import { colour, STATUS_CLASS, statusLabel } from './agentStatus';
+import { colour, formatTokens, STATUS_CLASS, statusLabel, tokenBreakdown } from './agentStatus';
 import { type AgentRun, getJson, postJson, type Session, type SessionConfig } from './api';
 import type { DraftsApi } from './draftQueue';
 import { OpenInTerminal } from './OpenInTerminal';
@@ -198,7 +198,9 @@ function AgentCard({
             !followUp &&
             ` · ${run.findings.length} finding${run.findings.length === 1 ? '' : 's'}`}
         </span>
-        <span className="card-sub">{formatTokens(run.inputTokens + run.outputTokens)} tokens</span>
+        <span className="card-sub" title={tokenBreakdown(run)}>
+          {formatTokens(run.inputTokens + run.outputTokens)} tokens
+        </span>
         {run.status === 'error' && (
           <span className="card-sub" title={run.error ?? undefined}>
             {run.error}
@@ -236,8 +238,4 @@ function AgentCard({
       </button>
     </article>
   );
-}
-
-function formatTokens(n: number) {
-  return n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
 }

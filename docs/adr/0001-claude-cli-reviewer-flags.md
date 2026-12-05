@@ -121,7 +121,7 @@ The decision is `--setting-sources ""` plus `disableAllHooks`, with the server s
 
 Notes:
 
-- One API message can arrive as **several `assistant` events with the same `message.id`**, one per content block, each repeating `usage`. Do not add up per-event usage. Take tokens and cost from the final `result` event. For a live counter, keep the last usage seen per `message.id`.
+- One API message can arrive as **several `assistant` events with the same `message.id`**, one per content block, each repeating `usage`. Do not add up per-event usage: keep the last usage seen per `message.id` and sum those. Since #88, input tokens, their split (fresh, cache read, cache creation) and the turn count (distinct `message.id`s; `result.num_turns` counts differently and is not used) come from that per-id usage; output tokens and cost come from the final `result` event.
 - `total_cost_usd` is computed at list price (`modelUsage.*.costBasis: "list"`), even on a subscription.
 - `--include-partial-messages` adds token-level stream events. It is not needed for status cards.
 

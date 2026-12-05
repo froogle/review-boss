@@ -16,6 +16,10 @@ const run = {
   startedAt: '2026-11-28T12:00:00.000Z',
   finishedAt: null,
   inputTokens: 0,
+  freshInputTokens: null,
+  cacheReadTokens: null,
+  cacheCreationTokens: null,
+  numTurns: null,
   outputTokens: 0,
   costUsd: null,
   summary: null,
@@ -104,6 +108,51 @@ describe('agent sidebar', () => {
     expect(card().textContent).toContain('24.7k tokens');
     expect(card().textContent).not.toContain('$');
     expect(card().textContent).toContain('2 findings');
+  });
+
+  it('shows the input split and turns in a tooltip on the tokens, only for a run that has them', () => {
+    render(<AgentSidebar sessionId={1} />);
+    const es = FakeEventSource.at(0);
+    const split = {
+      inputTokens: 22_654,
+      freshInputTokens: 4,
+      cacheReadTokens: 16_273,
+      cacheCreationTokens: 6377,
+      outputTokens: 2034,
+      numTurns: 2,
+    };
+    es.emit('runs', [{ ...run, status: 'done', ...split }]);
+    expect(within(card()).getByText('24.7k tokens').title).toBe(
+      'fresh input 4 · cache read 16,273 · cache write 6,377 · output 2,034 · 2 turns',
+    );
+
+    // A run that has just started: zeros are shown, not hidden.
+    es.emit('run', {
+      ...run,
+      status: 'working',
+      inputTokens: 0,
+      freshInputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      outputTokens: 0,
+      numTurns: 1,
+    });
+    expect(within(card()).getByText('0 tokens').title).toBe(
+      'fresh input 0 · cache read 0 · cache write 0 · output 0 · 1 turn',
+    );
+
+    // Stored before #88: the total only.
+    es.emit('run', {
+      ...run,
+      status: 'done',
+      inputTokens: 500,
+      freshInputTokens: null,
+      cacheReadTokens: null,
+      cacheCreationTokens: null,
+      outputTokens: 20,
+      numTurns: null,
+    });
+    expect(within(card()).getByText('520 tokens').hasAttribute('title')).toBe(false);
   });
 
   it('is green when done without a blocker', () => {

@@ -108,29 +108,38 @@ const LETTER: Record<ChangedFile['status'], string> = {
   renamed: 'R',
 };
 
+// A changed file's line in the "Changed files" list: status, path, lines added/removed.
+export function changedFileEntry(f: ChangedFile): string {
+  const name = f.oldPath === null || f.oldPath === '' ? f.path : `${f.oldPath} -> ${f.path}`;
+  const counts = f.binary ? 'binary' : `+${f.additions} -${f.deletions}`;
+  return `${LETTER[f.status]}\t${name}\t${counts}`;
+}
+
+// The "Excluded from review" list, or '' when nothing was excluded.
+export function excludedList(d: ReviewDiff): string {
+  return d.size.excluded.length > 0
+    ? `### Excluded from review (lockfiles, generated, vendored)\n${d.size.excluded.join('\n')}`
+    : '';
+}
+
+// Why a large PR's diff is not sent, and how to read its hunks (stats only, §6.5).
+export function largePrNote(d: ReviewDiff, range: { baseSha: string; headSha: string }): string {
+  return (
+    `Not included: this is a large PR (${d.size.changedLines} changed lines, over the ${d.size.threshold}-line threshold). ` +
+    `Read the hunks you need with \`git diff ${range.baseSha} ${range.headSha} -- <path>\`.`
+  );
+}
+
 // The "Changed files" + "Diff" part of a reviewer prompt (goes inside the untrusted fence).
 export function renderReviewDiff(
   d: ReviewDiff,
   range: { baseSha: string; headSha: string },
 ): string {
-  const list = d.files
-    .map((f) => {
-      const name = f.oldPath === null || f.oldPath === '' ? f.path : `${f.oldPath} -> ${f.path}`;
-      const counts = f.binary ? 'binary' : `+${f.additions} -${f.deletions}`;
-      return `${LETTER[f.status]}\t${name}\t${counts}`;
-    })
-    .join('\n');
-  const excluded =
-    d.size.excluded.length > 0
-      ? `\n\n### Excluded from review (lockfiles, generated, vendored)\n${d.size.excluded.join('\n')}`
-      : '';
-  const diff =
-    d.diff === null
-      ? `Not included: this is a large PR (${d.size.changedLines} changed lines, over the ${d.size.threshold}-line threshold). ` +
-        `Read the hunks you need with \`git diff ${range.baseSha} ${range.headSha} -- <path>\`.`
-      : `\`\`\`diff\n${d.diff.trimEnd()}\n\`\`\``;
+  const list = d.files.map(changedFileEntry).join('\n');
+  const excluded = excludedList(d);
+  const diff = d.diff === null ? largePrNote(d, range) : `\`\`\`diff\n${d.diff.trimEnd()}\n\`\`\``;
   return `### Changed files (status, path, lines added/removed)
-${list || '(none)'}${excluded}
+${list || '(none)'}${excluded === '' ? '' : `\n\n${excluded}`}
 
 ### Diff
 ${diff}`;

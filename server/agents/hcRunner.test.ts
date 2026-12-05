@@ -1,5 +1,4 @@
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -20,9 +19,10 @@ import { CARTOGRAPHER, cartographerSpec } from '../review/cartographer';
 import { expandSpec } from '../review/expand';
 import { REVIEWERS, reviewerSpec } from '../review/reviewers';
 import { loadFixtureSchema } from '../testing/fakeClaude';
-import { type FakeHc, fakeHc, type HcRun } from '../testing/fakeHc';
+import { type FakeHc, fakeHc, type HcRun, writeSessionLog } from '../testing/fakeHc';
+import { DIFF_PART_BYTES } from './hcClaude';
 import { createHcRunner, recoverHcRuns } from './hcRunner';
-import type { AgentEvent, AgentSpec } from './runner';
+import type { AgentEvent, AgentInput, AgentSpec } from './runner';
 
 const securitySpec: AgentSpec = {
   key: 'security',
@@ -124,6 +124,62 @@ const ok = (run: HcRun) => {
   run.writeFindings(good);
   run.status('done');
 };
+
+// One file's section of a combined `git diff`.
+const fileDiff = (path: string, body = '@@ -1 +1 @@\n-old\n+new\n') =>
+  `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n${body}`;
+
+const RULES = '## Review rules (trusted)';
+
+// An input whose prompt carries a diff the way the review layer builds it: rules, then the
+// changed-files list and the diff inside the untrusted fence.
+function diffInput(
+  files: { path: string; entry: string }[],
+  diff: string | null,
+  note = '',
+): AgentInput {
+  const list = files.map((f) => f.entry).join('\n');
+  const block = diff === null ? note : ['```diff', diff.trimEnd(), '```'].join('\n');
+  const section = `### Changed files\n${list}\n\n### Diff\n${block}`;
+  return {
+    ...input,
+    prompt: `Review this PR.\n\n${RULES}\n\nRule one.\n\n<untrusted-pr-content>\n${section}\n</untrusted-pr-content>`,
+    diff: { section, files, note, diff },
+  };
+}
+
+// The run dir as claude finds it: task.md, and each diff file (name -> content).
+function runDirOf(dir: string) {
+  const diffDir = join(dir, 'diff');
+  const diffs: Record<string, string> = {};
+  if (existsSync(diffDir))
+    for (const name of readdirSync(diffDir))
+      diffs[name] = readFileSync(join(diffDir, name), 'utf8');
+  return { task: readFileSync(join(dir, 'task.md'), 'utf8'), diffs };
+}
+
+// Runs `agentInput` to the end, reading the run dir before the fake finishes.
+async function runWith(agentInput: AgentInput) {
+  let seen = { task: '', diffs: {} as Record<string, string> };
+  let dir = '';
+  let argv: string[] = [];
+  const { runner, spec } = setup((run) => {
+    dir = dirname(run.findingsPath);
+    argv = run.argv;
+    seen = runDirOf(dir);
+    ok(run);
+  });
+  const events = await collect(runner.start(spec, agentInput).events);
+  return { ...seen, events, dir, argv };
+}
+
+// Σ(bytes + 8) over a part's lines: what DIFF_PART_BYTES bounds.
+const partCost = (text: string) =>
+  text.split(/(?<=\n)/).reduce((n, line) => n + Buffer.byteLength(line) + 8, 0);
+
+const DIFF_NAME = /^\d{3,}-[A-Za-z0-9._-]+\.diff$/;
+
+const sorted = (names: string[]) => names.toSorted((x, y) => x.localeCompare(y));
 
 describe('hc AgentRunner', () => {
   it('runs claude in a named terminal: working from hc events, then the validated findings.json, then done', async () => {
@@ -271,6 +327,165 @@ describe('hc AgentRunner', () => {
     expect(task).toContain('Review this PR.');
     expect(task).toContain('"rulesUsed"');
     expect(task).toMatch(/findings\.json/);
+  });
+
+  it('puts the output section before the prompt', async () => {
+    const { task } = await runWith(input);
+    expect(task.indexOf('## Your output')).toBeGreaterThanOrEqual(0);
+    expect(task.indexOf('## Your output')).toBeLessThan(task.indexOf('Review this PR.'));
+  });
+
+  describe('a prompt with a diff (#90)', () => {
+    const a = { path: 'src/a.ts', entry: 'M\tsrc/a.ts\t+1 -1' };
+    const logo = { path: 'logo.png', entry: 'A\tlogo.png\tbinary' };
+    const fenced = {
+      path: 'odd/untrusted-pr-content.md',
+      entry: 'M\todd/untrusted-pr-content.md\t+1 -1',
+    };
+    const logoDiff =
+      'diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..1111111\nBinary files /dev/null and b/logo.png differ\n';
+
+    it('writes task.md with no hunks: the output section, then an index of the changed files and their diff files, then the rules', async () => {
+      const diff = fileDiff(a.path) + logoDiff + fileDiff(fenced.path);
+      const { task } = await runWith(diffInput([a, logo, fenced], diff));
+
+      expect(task).not.toContain('@@ ');
+      expect(task).not.toContain('+new');
+      expect(task).toContain('M\tsrc/a.ts\t+1 -1\tdiff/001-src-a.ts.diff');
+      expect(task).toContain('A\tlogo.png\tbinary\tdiff/002-logo.png.diff');
+      // A PR path can't close the index's fence: it is escaped there, and each fence closes once.
+      expect(task).toContain(
+        'M\todd/untrusted_pr_content.md\t+1 -1\tdiff/003-odd-untrusted-pr-content.md.diff',
+      );
+      expect(task.split('</untrusted-pr-content>')).toHaveLength(3);
+      expect(task).toContain('Read this file once');
+      const output = task.indexOf('## Your output');
+      const index = task.indexOf('## Changed files and their diffs');
+      expect(output).toBeGreaterThanOrEqual(0);
+      expect(index).toBeGreaterThan(output);
+      expect(task.indexOf(RULES)).toBeGreaterThan(index);
+    });
+
+    it('writes each changed file its own diff file, and together they are the diff', async () => {
+      const hostile = { path: 'a dir/../é x.ts', entry: 'M\ta dir/../é x.ts\t+1 -1' };
+      const diff = fileDiff(a.path) + logoDiff + fileDiff(hostile.path);
+      const { diffs } = await runWith(diffInput([a, logo, hostile], diff));
+
+      expect(sorted(Object.keys(diffs))).toEqual([
+        '001-src-a.ts.diff',
+        '002-logo.png.diff',
+        '003-a-dir-..---x.ts.diff',
+      ]);
+      for (const name of Object.keys(diffs)) expect(name).toMatch(DIFF_NAME);
+      expect(diffs['001-src-a.ts.diff']).toBe(fileDiff(a.path));
+      expect(diffs['002-logo.png.diff']).toBe(logoDiff);
+      expect(diffs['003-a-dir-..---x.ts.diff']).toBe(fileDiff(hostile.path));
+    });
+
+    it('keeps a type change (two sections under one header) in one diff file', async () => {
+      const link = { path: 'link', entry: 'M\tlink\t+1 -1' };
+      const diff =
+        'diff --git a/link b/link\ndeleted file mode 100644\n--- a/link\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n' +
+        'diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+target\n';
+      const { diffs, events } = await runWith(diffInput([link], diff));
+
+      expect(diffs).toEqual({ '001-link.diff': diff });
+      expect(events.at(-1)).toEqual({ type: 'status', status: 'done' });
+    });
+
+    // Git ends lines at \n only: a CR or a Unicode line separator inside a line starts no file.
+    it.each([
+      ['a CR', '\r'],
+      ['U+2028', '\u{2028}'],
+      ['U+2029', '\u{2029}'],
+    ])('starts a file section only after a newline, not after %s', async (_, sep) => {
+      const diff = fileDiff(a.path, `@@ -1 +1 @@\n-old\n+x${sep}diff --git a/y b/y\n`);
+      const { diffs, events } = await runWith(diffInput([a], diff));
+
+      expect(diffs).toEqual({ '001-src-a.ts.diff': diff });
+      expect(events.at(-1)).toEqual({ type: 'status', status: 'done' });
+    });
+
+    it('replaces the last copy of the diff section, so a copy in the PR text stays as it is', async () => {
+      const i = diffInput([a], fileDiff(a.path));
+      const section = i.diff?.section ?? '';
+      const copy = `### Description\n${section}\n\n`;
+      const prompt = i.prompt.replace(
+        '<untrusted-pr-content>\n',
+        () => `<untrusted-pr-content>\n${copy}`,
+      );
+      const { task } = await runWith({ ...i, prompt });
+
+      expect(task).toContain(copy);
+      expect(task.split('Listed at the top of this file')).toHaveLength(2);
+      expect(task).toMatch(
+        /Listed at the top of this file, with the diff file\(s\) to read for each\.\n<\/untrusted-pr-content>\n$/,
+      );
+    });
+
+    it('splits a diff over the limit at line ends into -part2, -part3, … that join back to it', async () => {
+      const big = { path: 'src/big.ts', entry: 'M\tsrc/big.ts\t+450 -0' };
+      const line = `+${'x'.repeat(80)}\n`;
+      const body = `@@ -0,0 +1,450 @@\n${line.repeat(450)}`;
+      const diff = fileDiff(big.path, body);
+      const { task, diffs } = await runWith(diffInput([big], diff));
+
+      const parts = [
+        '001-src-big.ts.diff',
+        '001-src-big.ts-part2.diff',
+        '001-src-big.ts-part3.diff',
+      ];
+      expect(sorted(Object.keys(diffs))).toEqual(sorted(parts));
+      expect(parts.map((p) => diffs[p]).join('')).toBe(diff);
+      for (const p of parts) expect(partCost(diffs[p] ?? '')).toBeLessThanOrEqual(DIFF_PART_BYTES);
+      expect(task).toContain(parts.map((p) => `diff/${p}`).join(', '));
+    });
+
+    it('writes no diff files for a stats-only PR, and the index says so', async () => {
+      const note =
+        'Not included: this is a large PR (4000 changed lines, over the 3000-line threshold).';
+      const { task, diffs, dir } = await runWith(diffInput([a, logo], null, note));
+
+      expect(diffs).toEqual({});
+      expect(existsSync(join(dir, 'diff'))).toBe(false);
+      expect(task).toContain(note);
+      expect(task).toContain('No diff files');
+      expect(task).not.toContain('diff/0');
+    });
+
+    it('fails the run when the diff has more or fewer file sections than changed files', async () => {
+      const { events } = await runWith(diffInput([a, logo], fileDiff(a.path)));
+      expect(events.at(-1)).toEqual({
+        type: 'status',
+        status: 'error',
+        error: 'The diff has 1 file sections for 2 changed files',
+      });
+    });
+
+    it('fails the run when the diff section is not in the prompt', async () => {
+      const i = diffInput([a], fileDiff(a.path));
+      const { events } = await runWith({ ...i, prompt: 'Review this PR.' });
+      expect(events.at(-1)).toEqual({
+        type: 'status',
+        status: 'error',
+        error: 'The prompt does not contain its diff section',
+      });
+    });
+
+    it('tells claude to read task.md once', async () => {
+      const { argv } = await runWith(diffInput([a], fileDiff(a.path)));
+      expect(argv.at(-1)).toMatch(
+        /^Read \/.+\/task\.md and follow the instructions in it\. Read it once\.$/,
+      );
+    });
+
+    it('removes the run dir, diff files included, when the run ends', async () => {
+      const { dir, diffs } = await runWith(diffInput([a], fileDiff(a.path)));
+      expect(Object.keys(diffs)).toHaveLength(1);
+      // The run dir goes in the cleanup after the last event.
+      for (let i = 0; i < 100 && existsSync(dir); i++) await new Promise((r) => setTimeout(r, 10));
+      expect(existsSync(dir)).toBe(false);
+    });
   });
 
   it('accepts the folder trust prompt once, then carries on', async () => {
@@ -798,15 +1013,8 @@ describe('hc AgentRunner', () => {
   });
 
   describe("claude's session log", () => {
-    const log = (home: string, run: HcRun, lines: object[]) => {
-      const dir = join(home, '.claude', 'projects', '-work-pr-1');
-      mkdirSync(dir, { recursive: true });
-      appendFileSync(
-        join(dir, `${run.sessionId}.jsonl`),
-        lines.map((l) => JSON.stringify(l) + '\n').join(''),
-      );
-      return join(dir, `${run.sessionId}.jsonl`);
-    };
+    const log = (home: string, run: HcRun, lines: object[]) =>
+      writeSessionLog(home, run.sessionId, lines);
     const usage = {
       input_tokens: 2,
       cache_read_input_tokens: 100,
@@ -895,7 +1103,15 @@ describe('hc AgentRunner', () => {
       ]);
       // Usage repeats per content block of one message: counted once per message id.
       expect(events.find((e) => e.type === 'result')).toMatchObject({
-        usage: { inputTokens: 224, outputTokens: 48, costUsd: null },
+        usage: {
+          inputTokens: 224,
+          freshInputTokens: 4,
+          cacheReadTokens: 200,
+          cacheCreationTokens: 20,
+          outputTokens: 48,
+          numTurns: 2,
+          costUsd: null,
+        },
         model: 'claude-haiku-5-5',
       });
       await vi.waitFor(() => expect(existsSync(path)).toBe(false));

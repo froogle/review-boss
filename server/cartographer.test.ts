@@ -133,6 +133,13 @@ describe('Cartographer', () => {
     const run = await cartographerRun(app, session.id, 'done');
     expect(run).toMatchObject({ name: 'Cartographer', model: 'claude-haiku-5-5', error: null });
     expect(run.costUsd).toBeCloseTo(2 * 0.00547089, 8); // base map + slice
+    // The split and turns add up across both phases too (#88): 2 API messages each.
+    expect(run).toMatchObject({
+      freshInputTokens: 2 * 4,
+      cacheReadTokens: 2 * 16_039,
+      cacheCreationTokens: 2 * 19_308,
+      numTurns: 2 * 2,
+    });
 
     const res = await diagram(app, session.id);
     expect(res.statusCode).toBe(200);
