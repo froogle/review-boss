@@ -42,6 +42,13 @@ function toolResultEntries(block: JsonObject): TranscriptEntry[] {
   ];
 }
 
+export interface TokenCounts {
+  fresh: number;
+  cacheRead: number;
+  cacheCreation: number;
+  output: number;
+}
+
 // The token counts of a usage object: input is split into fresh input, cache reads and cache writes.
 export function tokenCounts(usage: unknown): TokenCounts {
   return {
@@ -50,13 +57,6 @@ export function tokenCounts(usage: unknown): TokenCounts {
     cacheCreation: tokens(usage, 'cache_creation_input_tokens'),
     output: tokens(usage, 'output_tokens'),
   };
-}
-
-interface TokenCounts {
-  fresh: number;
-  cacheRead: number;
-  cacheCreation: number;
-  output: number;
 }
 
 // The usage of a run so far, summed over its API messages (one turn each). One API message can

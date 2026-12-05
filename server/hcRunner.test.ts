@@ -53,10 +53,12 @@ const result = {
 
 async function open(
   onRun: (run: HcRun) => void,
-  withTerminals = true,
-  runnerFallback?: string,
-  repo = repoPath,
-  userHome = '/home/user',
+  {
+    withTerminals = true,
+    runnerFallback,
+    repo = repoPath,
+    userHome = '/home/user',
+  }: { withTerminals?: boolean; runnerFallback?: string; repo?: string; userHome?: string } = {},
 ) {
   const hc = fakeHc(onRun);
   const opened: string[] = [];
@@ -146,9 +148,7 @@ describe('hc backend: the diff as files (#90)', () => {
         run.writeFindings(result);
         run.status('done');
       },
-      true,
-      undefined,
-      repo,
+      { repo },
     );
     await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
     await waitFor(app, session.id, 'done');
@@ -213,9 +213,7 @@ describe('hc backend: the diff as files (#90)', () => {
         run.writeFindings(result);
         run.status('done');
       },
-      true,
-      undefined,
-      repo,
+      { repo },
     );
     await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
     await waitFor(app, session.id, 'done');
@@ -268,10 +266,7 @@ describe('hc backend in the app', () => {
         run.writeFindings(result);
         run.status('done');
       },
-      true,
-      undefined,
-      repoPath,
-      userHome,
+      { userHome },
     );
     await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
     const [run] = await waitFor(app, session.id, 'done');
@@ -313,12 +308,7 @@ describe('hc backend in the app', () => {
     const names: string[] = [];
     for (const repo of [repoPath, otherPath]) {
       home = join(tmp, `home-${names.length}`); // gh names both repos "widgets": keep their worktrees apart
-      const { app, hc, session } = await open(
-        (run) => run.status('working'),
-        true,
-        undefined,
-        repo,
-      );
+      const { app, hc, session } = await open((run) => run.status('working'), { repo });
       await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/security/run` });
       await waitFor(app, session.id, 'working');
       const call = hcRunCall(hc);
@@ -376,12 +366,9 @@ describe('hc backend in the app', () => {
     await makeFixtureRepo(join(tmp, 'shop'), extraPath, 7, {
       baseFiles: { '.pr-review/reviewers/a11y.md': '# Accessibility\n\nCheck labels.\n' },
     });
-    const { app, opened, session } = await open(
-      (run) => run.status('working'),
-      true,
-      undefined,
-      extraPath,
-    );
+    const { app, opened, session } = await open((run) => run.status('working'), {
+      repo: extraPath,
+    });
     await app.inject({ method: 'POST', url: `/api/sessions/${session.id}/agents/a11y/run` });
     await waitFor(app, session.id, 'working');
     const res = await app.inject({
@@ -394,7 +381,10 @@ describe('hc backend in the app', () => {
   });
 
   it('has no terminals without the hc backend, and says why hc was not used', async () => {
-    const { app, session } = await open(() => {}, false, 'hc is not on PATH');
+    const { app, session } = await open(() => {}, {
+      withTerminals: false,
+      runnerFallback: 'hc is not on PATH',
+    });
     expect((await app.inject({ method: 'GET', url: '/api/runner' })).json()).toEqual({
       terminals: false,
       fallback: 'hc is not on PATH',
