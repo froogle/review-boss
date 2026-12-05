@@ -616,6 +616,8 @@ describe('hc AgentRunner', () => {
         { userHome: home },
       );
       const other = runner.start(spec, { ...input, name: 'review-7-domain' });
+      // The other run holds its trust claim once it is running: only then start the first.
+      await vi.waitFor(() => expect(second).toBeDefined());
       await collect(runner.start(spec, input).events);
       await new Promise((r) => setTimeout(r, 20));
       expect(project('/repo')).toMatchObject({ hasTrustDialogAccepted: true });
@@ -749,14 +751,14 @@ describe('hc AgentRunner', () => {
       });
       const events = await collect(runner.start(securitySpec, input).events);
       expect(events.find((e) => e.type === 'result')).toMatchObject({ model: 'claude-haiku-5-5' });
-      await vi.waitFor(() =>
+      await vi.waitFor(() => {
         expect(config()).toEqual({
           numStartups: 3,
           projects: { '/other': { hasTrustDialogAccepted: true } },
-        }),
-      );
-      expect(existsSync(join(configDir, 'projects', '-work-pr-1'))).toBe(true);
-      expect(readdirSync(join(configDir, 'projects', '-work-pr-1'))).toEqual([]);
+        });
+        expect(existsSync(join(configDir, 'projects', '-work-pr-1'))).toBe(true);
+        expect(readdirSync(join(configDir, 'projects', '-work-pr-1'))).toEqual([]);
+      });
       const run = hcRunCall(hc);
       const argv = run.slice(run.indexOf('--') + 1);
       expect(argv.slice(0, argv.indexOf('claude'))).toContain(`CLAUDE_CONFIG_DIR=${configDir}`);
