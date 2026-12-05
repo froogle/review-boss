@@ -311,7 +311,14 @@ describe('starting a review', () => {
     const [failed] = await waitFor(app, session.id, 'error');
     expect(failed.error).toMatch(/does not match the schema/);
     expect(failed.verdict).toBeNull();
-    expect(failed).toMatchObject({ costUsd: 0.00245553 });
+    // A failed run keeps the split and turns recorded before it stopped (#88).
+    expect(failed).toMatchObject({
+      costUsd: 0.00245553,
+      freshInputTokens: 4,
+      cacheReadTokens: 16_273,
+      cacheCreationTokens: 6377,
+      numTurns: 2,
+    });
 
     const retry = await app.inject({
       method: 'POST',

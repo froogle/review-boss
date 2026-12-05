@@ -95,6 +95,13 @@ describe('POST /api/sessions/:id/close', () => {
       'cartographer',
     ]);
     for (const run of cancelled) expect(run.error).toBe('Cancelled: the session was closed');
+    // A cancelled run keeps the split and turns recorded before it stopped (#88): one API message.
+    expect(cancelled.find((r) => r.agentKey === 'security')).toMatchObject({
+      freshInputTokens: 2,
+      cacheReadTokens: 5301,
+      cacheCreationTokens: 5671,
+      numTurns: 1,
+    });
     expect(spawn.killed).toHaveLength(4);
     await app.close();
   });

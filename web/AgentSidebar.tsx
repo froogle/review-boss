@@ -2,7 +2,7 @@ import { type JSX, useEffect, useState } from 'react';
 
 import { errorMessage } from '../shared/errors';
 import { AgentDetail } from './AgentDetail';
-import { colour, STATUS_CLASS, statusLabel } from './agentStatus';
+import { colour, formatTokens, STATUS_CLASS, statusLabel, tokenBreakdown } from './agentStatus';
 import { type AgentRun, getJson, postJson, type Session, type SessionConfig } from './api';
 import type { DraftsApi } from './draftQueue';
 import { OpenInTerminal } from './OpenInTerminal';
@@ -238,26 +238,4 @@ function AgentCard({
       </button>
     </article>
   );
-}
-
-function formatTokens(n: number) {
-  return n < 1000 ? String(n) : `${(n / 1000).toFixed(1)}k`;
-}
-
-// An exact count; 'en' so the separators don't depend on the machine.
-const exactCount = (v: number) => v.toLocaleString('en');
-
-// The input split, output and turns (#88); undefined (no tooltip) for a run without the split.
-function tokenBreakdown(run: AgentRun): string | undefined {
-  const { freshInputTokens: fresh, cacheReadTokens: read, cacheCreationTokens: write } = run;
-  const turns = run.numTurns;
-  if (fresh === null || read === null || write === null || turns === null) return undefined;
-  const parts = [
-    `fresh input ${exactCount(fresh)}`,
-    `cache read ${exactCount(read)}`,
-    `cache write ${exactCount(write)}`,
-    `output ${exactCount(run.outputTokens)}`,
-    `${exactCount(turns)} turn${turns === 1 ? '' : 's'}`,
-  ];
-  return parts.join(' · ');
 }
