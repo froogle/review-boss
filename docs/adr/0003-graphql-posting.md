@@ -16,7 +16,7 @@ Review-boss posted a review with one REST call (`POST repos/<owner>/<repo>/pulls
 1. Read the PR's node ID: `repository(owner, name) { pullRequest(number) { id } }`.
 2. `addPullRequestReview` with `pullRequestId` and `commitOID` (the session head) and **no event**, so the review stays pending.
 3. `addPullRequestReviewThread` for each inline comment, one at a time and in order. Every thread is on the head (`RIGHT`) side; a multi-line comment also sends `startLine`/`startSide`.
-   Then (since #24) `addPullRequestReviewThreadReply` for each accepted follow-up, one at a time and in order: `pullRequestReviewId`, the thread's node ID (`PRRT_…`) and the follow-up's body exactly as accepted. Threads are never resolved.
+   Then (since #24) `addPullRequestReviewThreadReply` for each accepted follow-up, one at a time and in order: `pullRequestReviewId`, the thread's node ID (`PRRT_…`) and the follow-up's body exactly as accepted. Threads are never resolved by a post (replying and resolving outside a review: ADR 0005).
 4. `submitPullRequestReview` with the event (Comment, Request changes or Approve) and the body. "Comments outside the diff" stay in the body, as before.
 
 Failure rules:

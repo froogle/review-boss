@@ -14,7 +14,7 @@ const reloadPage = () => window.location.reload();
 
 // Says when a newer release is available, on every screen (mounted once in App), and how the
 // last update went (from the same status) until dismissed. An eligible install gets Update &
-// restart (the launcher applies it, ADR 0005); otherwise the update is `scripts/update.sh`. Any
+// restart (the launcher applies it, ADR 0006); otherwise the update is `scripts/update.sh`. Any
 // failure to ask just leaves it hidden. With the Check for updates setting off it shows nothing
 // and asks nothing.
 export function UpdateBanner({

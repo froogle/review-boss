@@ -1,4 +1,4 @@
-# ADR 0005: Self-update via the launcher
+# ADR 0006: Self-update via the launcher
 
 - Status: accepted
 - Date: 2026-12-04

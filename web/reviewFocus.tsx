@@ -98,6 +98,28 @@ export const fileTarget = (f: ChangedFile): CodeTarget => ({
   nodeId: null,
 });
 
+// j / k (#41): the draft `by` places from the current one in `order`, stopping at either end; the
+// first when none of them is current.
+export function stepIn(order: Draft[], current: number | null, by: number): Draft | null {
+  const at = order.findIndex((d) => d.id === current);
+  return (at === -1 ? order[0] : order[Math.max(0, Math.min(order.length - 1, at + by))]) ?? null;
+}
+
+// Accepting or discarding moves on (#41): to the suggestion after the decided one in `undecided`
+// (as it was before deciding), else the first one left.
+export async function decideAndMoveOn(
+  undecided: Draft[],
+  { id, state }: { id: number; state: Draft['state'] },
+  setState: DraftsApi['setState'],
+  moveTo: (d: Draft | null) => void,
+): Promise<void> {
+  await setState(id, state);
+  const at = undecided.findIndex((d) => d.id === id);
+  if (state === 'suggested' || at === -1) return;
+  const rest = undecided.filter((d) => d.id !== id);
+  moveTo(rest[at] ?? rest[0] ?? null);
+}
+
 export function useReviewFocusState(
   { drafts, setState }: Pick<DraftsApi, 'drafts' | 'setState'>,
   files: ChangedFile[] | null,
@@ -154,12 +176,7 @@ export function useReviewFocusState(
         ...yours,
         ...(decided.some((d) => d.id === current) ? decided : []),
       ];
-      const at = order.findIndex((d) => d.id === current);
-      moveTo(
-        at === -1
-          ? (order[0] ?? null)
-          : (order[Math.max(0, Math.min(order.length - 1, at + by))] ?? null),
-      );
+      moveTo(stepIn(order, current, by));
     };
     const jumpTo = (file: string, line: number, ref?: DraftRef) => {
       select(ref);
@@ -219,14 +236,8 @@ export function useReviewFocusState(
       close,
       next: () => step(1),
       prev: () => step(-1),
-      async decide(id, state) {
-        const before = queueOrder(drafts).undecided;
-        await setState(id, state);
-        const at = before.findIndex((d) => d.id === id);
-        if (state === 'suggested' || at === -1) return;
-        const rest = before.filter((d) => d.id !== id);
-        moveTo(rest[at] ?? rest[0] ?? null);
-      },
+      decide: (id, state) =>
+        decideAndMoveOn(queueOrder(drafts).undecided, { id, state }, setState, moveTo),
       open,
       toggleFull() {
         if (full) {

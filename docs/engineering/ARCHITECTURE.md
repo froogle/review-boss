@@ -170,7 +170,7 @@ goes back to the previous commit (checkout, `npm ci`, build). It writes
 ends it. The server never installs or builds itself. Its side (Update & restart): `POST
 /api/update/apply` refuses with 409 (agents running, not eligible, not the latest release) or
 fetches the tags and checks the tag, answers 202, and then `requestRestart` (main.ts) writes
-`<home>/update-target`, stops as on SIGTERM and exits 75. See ADR 0005.
+`<home>/update-target`, stops as on SIGTERM and exits 75. See ADR 0006.
 
 ## Configuration
 

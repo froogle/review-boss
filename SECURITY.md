@@ -25,7 +25,7 @@ Update & restart (and `scripts/update.sh`) install releases of
 [froogle/review-boss](https://github.com/froogle/review-boss): the version is GitHub's latest
 release, and the code is that release's `vX.Y.Z` tag, fetched over git from the checkout's
 `origin`. Tags are not signed and not verified, so whoever can publish a release or a tag there can
-ship code to every install that updates. See [ADR 0005](docs/adr/0005-self-update-via-the-launcher.md).
+ship code to every install that updates. See [ADR 0006](docs/adr/0006-self-update-via-the-launcher.md).
 
 - **Who can start an update.** Anyone who can reach the server (see "No authentication" below),
   but only to the latest release: the server refuses any other version.

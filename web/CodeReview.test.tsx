@@ -248,7 +248,8 @@ function stubApi(initial = drafts) {
         return Response.json({ path, oldPath: null, base: 'old\n', head: 'new\n', binary: false });
       }
       if (url === '/api/sessions/1/drafts') return Response.json(stored);
-      if (url === '/api/sessions/1/review-threads') return Response.json([]);
+      if (url === '/api/sessions/1/review-threads')
+        return Response.json({ threads: [], toAnswer: [], error: null });
       return new Response('not found', { status: 404 });
     }),
   );

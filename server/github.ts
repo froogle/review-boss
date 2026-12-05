@@ -94,6 +94,16 @@ export interface PostedReviewIds {
 }
 
 export class GhPostError extends Error {}
+// gh ran (or was cut off) but its answer can't be read: GitHub may have posted the reply.
+export class ReplyUnconfirmed extends Error {}
+
+// A reply posted in a review thread outside any review (ADR 0005): GitHub's fullDatabaseId as text,
+// and whether GitHub put it into the viewer's own pending review instead of publishing it.
+export interface PostedReply {
+  id: string;
+  url: string;
+  pending: boolean;
+}
 
 // A published, non-prerelease GitHub Release of review-boss. `version` is bare ("0.2.0").
 export interface Release {
@@ -118,6 +128,10 @@ export interface GitHub {
   postReview(repo: RepoRow, number: number, review: ReviewPayload): Promise<PostedReviewIds>;
   // review-boss's own latest release (not a repo row's), or null when there is none.
   latestRelease(): Promise<Release | null>;
+  replyToThread(repo: RepoRow, threadNodeId: string, body: string): Promise<PostedReply>;
+  // Resolves the thread outside any review (ADR 0005). Throws GhPostError with GitHub's error
+  // message (else gh's), or when GitHub's answer doesn't show the thread resolved.
+  resolveThread(repo: RepoRow, threadNodeId: string): Promise<void>;
 }
 
 export function findRepo(db: Db, path: string): RepoRow | undefined {
@@ -156,6 +170,8 @@ export function withSlugCache(db: Db, inner: GitHub): GitHub {
     viewer: inner.viewer.bind(inner),
     postReview: resolved(inner.postReview.bind(inner)),
     latestRelease: inner.latestRelease.bind(inner),
+    replyToThread: inner.replyToThread.bind(inner),
+    resolveThread: inner.resolveThread.bind(inner),
   };
 }
 
@@ -433,6 +449,14 @@ const ADD_THREAD = `mutation AddThread($input: AddPullRequestReviewThreadInput!)
 const ADD_REPLY = `mutation AddReply($input: AddPullRequestReviewThreadReplyInput!) {
   addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId } }
 }`;
+// A reply with no pullRequestReviewId: GitHub publishes it at once (ADR 0005), unless the viewer
+// has a pending review on the PR, which it then joins.
+const REPLY_TO_THREAD = `mutation ReplyToThread($input: AddPullRequestReviewThreadReplyInput!) {
+  addPullRequestReviewThreadReply(input: $input) { comment { fullDatabaseId url state } }
+}`;
+const RESOLVE_THREAD = `mutation ResolveThread($input: ResolveReviewThreadInput!) {
+  resolveReviewThread(input: $input) { thread { isResolved } }
+}`;
 const SUBMIT_REVIEW = `mutation SubmitReview($input: SubmitPullRequestReviewInput!) {
   submitPullRequestReview(input: $input) { pullRequestReview { fullDatabaseId url } }
 }`;
@@ -606,6 +630,38 @@ export function ghGitHub(exec: Exec, tmpDir: string): GitHub {
       if (!tag.startsWith('v') || !RELEASE_VERSION.test(version))
         throw new TypeError(`Unexpected output from gh: ${tag} is not a release tag`);
       return { version, url: `https://github.com/froogle/review-boss/releases/tag/${tag}` };
+    },
+    // A failed gh run (it carries its output) is GitHub's or gh's refusal. Anything else (output
+    // that can't be read, a timeout) leaves the reply unconfirmed: GitHub may have posted it.
+    // `state` is PENDING or SUBMITTED; any other text counts as published, a missing one as unread.
+    async replyToThread(repo, threadNodeId, body) {
+      try {
+        const added = await graphql(repo)(REPLY_TO_THREAD, {
+          input: { pullRequestReviewThreadId: threadNodeId, body },
+        });
+        const comment = ghPath(added, 'addPullRequestReviewThreadReply', 'comment');
+        return {
+          id: ghString(comment, 'fullDatabaseId'),
+          url: ghString(comment, 'url'),
+          pending: ghString(comment, 'state') === 'PENDING',
+        };
+      } catch (e) {
+        if (e instanceof Error && ('stdout' in e || 'stderr' in e))
+          throw new GhPostError(ghErrorText(e), { cause: e });
+        throw new ReplyUnconfirmed(errorMessage(e), { cause: e });
+      }
+    },
+    // Resolving again is harmless, so every failure is a refusal the user can retry: gh's, or an
+    // answer that doesn't show the thread resolved.
+    async resolveThread(repo, threadNodeId) {
+      let resolved: boolean;
+      try {
+        const data = await graphql(repo)(RESOLVE_THREAD, { input: { threadId: threadNodeId } });
+        resolved = ghBoolean(ghPath(data, 'resolveReviewThread', 'thread'), 'isResolved');
+      } catch (e) {
+        throw new GhPostError(ghErrorText(e), { cause: e });
+      }
+      if (!resolved) throw new GhPostError('GitHub did not confirm the thread was resolved');
     },
   };
 }
