@@ -391,10 +391,40 @@ describe('hc AgentRunner', () => {
       expect(events.at(-1)).toEqual({ type: 'status', status: 'done' });
     });
 
+    // Git ends lines at \n only: a CR or a Unicode line separator inside a line starts no file.
+    it.each([
+      ['a CR', '\r'],
+      ['U+2028', '\u{2028}'],
+      ['U+2029', '\u{2029}'],
+    ])('starts a file section only after a newline, not after %s', async (_, sep) => {
+      const diff = fileDiff(a.path, `@@ -1 +1 @@\n-old\n+x${sep}diff --git a/y b/y\n`);
+      const { diffs, events } = await runWith(diffInput([a], diff));
+
+      expect(diffs).toEqual({ '001-src-a.ts.diff': diff });
+      expect(events.at(-1)).toEqual({ type: 'status', status: 'done' });
+    });
+
+    it('replaces the last copy of the diff section, so a copy in the PR text stays as it is', async () => {
+      const i = diffInput([a], fileDiff(a.path));
+      const section = i.diff?.section ?? '';
+      const copy = `### Description\n${section}\n\n`;
+      const prompt = i.prompt.replace(
+        '<untrusted-pr-content>\n',
+        () => `<untrusted-pr-content>\n${copy}`,
+      );
+      const { task } = await runWith({ ...i, prompt });
+
+      expect(task).toContain(copy);
+      expect(task.split('Listed at the top of this file')).toHaveLength(2);
+      expect(task).toMatch(
+        /Listed at the top of this file, with the diff file\(s\) to read for each\.\n<\/untrusted-pr-content>\n$/,
+      );
+    });
+
     it('splits a diff over the limit at line ends into -part2, -part3, … that join back to it', async () => {
-      const big = { path: 'src/big.ts', entry: 'M\tsrc/big.ts\t+1000 -0' };
+      const big = { path: 'src/big.ts', entry: 'M\tsrc/big.ts\t+450 -0' };
       const line = `+${'x'.repeat(80)}\n`;
-      const body = `@@ -0,0 +1,1000 @@\n${line.repeat(1000)}`;
+      const body = `@@ -0,0 +1,450 @@\n${line.repeat(450)}`;
       const diff = fileDiff(big.path, body);
       const { task, diffs } = await runWith(diffInput([big], diff));
 

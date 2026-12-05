@@ -48,8 +48,9 @@ export function runFiles(runsDir: string, id: string): RunFiles {
 
 // Read (claude 2.1.332, ADR 0002) returns at most 25,000 tokens of line-numbered text and cuts the
 // rest silently. A diff part holds at most this many bytes, counting 8 a line for the line-number
-// prefix: the worst case measured is about 20k tokens.
-export const DIFF_PART_BYTES = 36_000;
+// prefix. The worst content measured, 76-char base64 lines, was cut after about 22k bytes, so this
+// keeps 20% headroom for it; ordinary code fits about twice as much.
+export const DIFF_PART_BYTES = 17_000;
 
 // What a run's dir is given before claude starts: task.md, and one or more diff files per changed
 // file (none without a diff, or for a stats-only PR).
@@ -121,12 +122,13 @@ function diffFiles(diff: PromptDiff, dir: string): { path: string; text: string 
   });
 }
 
-// The combined diff cut before each `diff --git ` header (content lines never start with it). A
+// The combined diff cut before each `diff --git ` header (content lines never start with it). Only
+// \n ends a line in git's output (not \r, U+2028 or U+2029, which `^` with /m also matches). A
 // type change (file <-> symlink or submodule) is two sections under one header: they stay one.
 function fileSections(diff: string): string[] {
   if (diff === '') return [];
   const sections: string[] = [];
-  for (const chunk of diff.split(/(?=^diff --git )/m)) {
+  for (const chunk of diff.split(/(?<=\n)(?=diff --git )/)) {
     const last = sections.at(-1);
     if (last !== undefined && firstLine(last) === firstLine(chunk))
       sections[sections.length - 1] = last + chunk;
