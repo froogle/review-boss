@@ -9,6 +9,7 @@ import { type AgentRunsDeps, type RunControl, RunDriver } from './runDriver';
 import {
   type AgentRun,
   anyRunActive,
+  anyRunActiveAnywhere,
   latestRunIds,
   readRun,
   readTranscript,
@@ -112,6 +113,11 @@ export class AgentRuns {
   // agent has finished or errored).
   running(sessionId: number): boolean {
     return anyRunActive(this.deps.db, sessionId);
+  }
+
+  // Whether any session's agents are queued or working (an update waits for them).
+  anyRunning(): boolean {
+    return anyRunActiveAnywhere(this.deps.db);
   }
 
   get(id: number): AgentRun | undefined {

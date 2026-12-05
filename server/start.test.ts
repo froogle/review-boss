@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startServer } from './start';
+import { testAppDir } from './testing/fixtures';
 
 let tmp: string;
 afterEach(() => rmSync(tmp, { recursive: true, force: true }));
@@ -17,6 +18,7 @@ describe('startServer', () => {
     writeFileSync(join(webDir, 'index.html'), '<title>review-boss</title>');
 
     const { app, port } = await startServer({
+      appDir: testAppDir,
       home: join(tmp, 'home'),
       roots: [],
       webDir,
@@ -35,6 +37,7 @@ describe('startServer', () => {
   it('binds every interface with host 0.0.0.0', async () => {
     tmp = mkdtempSync(join(tmpdir(), 'review-boss-test-'));
     const { app, port } = await startServer({
+      appDir: testAppDir,
       home: join(tmp, 'home'),
       roots: [],
       webDir: tmp,

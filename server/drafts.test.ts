@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from './app';
 import type { DraftView } from './drafts';
 import { fakeGitHub } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -36,7 +36,7 @@ async function openSession() {
         lines(20).replace('line 2\n', 'LINE 2\n').replace('line 17\n', 'LINE 17\nextra\n'),
       ),
   });
-  const app = buildApp({ home, roots: [root], github: fakeGitHub() });
+  const app = buildApp({ appDir: testAppDir, home, roots: [root], github: fakeGitHub() });
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: fixture.path } });
   const session = await createSessionAndWait(app, fixture.path, 7);
   const addDraft = (payload: object) =>
@@ -134,7 +134,7 @@ describe('drafts', () => {
     await addDraft({ file: 'src/long.txt', line: 2, body: 'c' });
     await app.close();
 
-    const restarted = buildApp({ home, roots: [root], github: fakeGitHub() });
+    const restarted = buildApp({ appDir: testAppDir, home, roots: [root], github: fakeGitHub() });
     const res = await restarted.inject({
       method: 'GET',
       url: `/api/sessions/${session.id}/drafts`,

@@ -9,6 +9,7 @@ import {
   type PrFilters,
   type PrSummary,
   type PullRequest,
+  type Release,
   type RepoRow,
   type ReviewPayload,
 } from '../github';
@@ -22,6 +23,7 @@ export interface FakeGitHub extends GitHub {
   threads: Map<number, GhReviewThread[]>; // by PR number
   posted: { number: number; review: ReviewPayload; ids: PostedReviewIds }[];
   viewerLogin: string; // who gh acts as (default 'me'; fakePr's author is 'octocat')
+  release: Release | null; // what latestRelease answers (default: no release)
   calls: { op: keyof GitHub; args: unknown[] }[];
   // Answers postReview (default: a new review id + URL, and a new id for each thread's comment and each reply),
   // or throws to make it fail.
@@ -95,6 +97,7 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
     threads: new Map(),
     posted: [],
     viewerLogin: 'me',
+    release: null,
     calls: [],
     fail: {},
     replyPending: false,
@@ -152,6 +155,10 @@ export function fakeGitHub(opts: { slug?: string; prs?: PullRequest[] } = {}): F
       } catch (e) {
         throw new GhPostError(errorMessage(e));
       }
+    },
+    async latestRelease() {
+      record('latestRelease', []);
+      return gh.release;
     },
     async replyToThread(repo: RepoRow, threadNodeId: string, body: string): Promise<PostedReply> {
       record('replyToThread', [repo.path, threadNodeId, body]);

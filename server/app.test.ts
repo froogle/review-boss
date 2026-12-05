@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { buildApp } from './app';
 import type { Repo } from './repos';
+import { testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -37,7 +38,7 @@ describe('GET /api/repos', () => {
     makeRepo(join(root, 'alpha'));
     makeRepo(join(root, 'work', 'beta'));
     mkdirSync(join(root, 'not-a-repo'));
-    const app = buildApp({ home, roots: [root] });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root] });
 
     const repos = await listRepos(app);
 
@@ -49,7 +50,7 @@ describe('GET /api/repos', () => {
   it('rescans on every request: a repo added on disk appears and a removed one is gone', async () => {
     makeRepo(join(root, 'alpha'));
     makeRepo(join(root, 'beta'));
-    const app = buildApp({ home, roots: [root] });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root] });
     expect((await listRepos(app)).map((r) => r.name)).toEqual(['alpha', 'beta']);
 
     makeRepo(join(root, 'gamma'));
@@ -65,6 +66,7 @@ describe('POST /api/repos/open', () => {
     for (const n of ['a', 'b', 'c']) makeRepo(join(root, n));
     const times = ['2026-11-01T10:00:00.000Z', '2026-11-02T10:00:00.000Z'];
     const app = buildApp({
+      appDir: testAppDir,
       home,
       roots: [root],
       now: () => {
@@ -84,7 +86,7 @@ describe('POST /api/repos/open', () => {
     }
     await app.close();
 
-    const restarted = buildApp({ home, roots: [root] });
+    const restarted = buildApp({ appDir: testAppDir, home, roots: [root] });
     const repos = await listRepos(restarted);
     expect(repos.map((r) => [r.name, r.lastOpened])).toEqual([
       ['b', '2026-11-02T10:00:00.000Z'],
@@ -95,7 +97,7 @@ describe('POST /api/repos/open', () => {
   });
 
   it('rejects a path that is not a discovered repo', async () => {
-    const app = buildApp({ home, roots: [root] });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root] });
     const res = await app.inject({
       method: 'POST',
       url: '/api/repos/open',
@@ -108,7 +110,7 @@ describe('POST /api/repos/open', () => {
 
 describe('first run', () => {
   it('creates the app data dir and SQLite database', async () => {
-    const app = buildApp({ home, roots: [root] });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root] });
     await app.ready();
     expect(existsSync(join(home, 'review-boss.db'))).toBe(true);
     await app.close();

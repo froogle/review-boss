@@ -1003,3 +1003,66 @@ describe('withSlugCache', () => {
     db.close();
   });
 });
+
+describe('ghGitHub latestRelease', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'review-boss-github-'));
+  // How gh fails when GitHub answers 404 (the repo has no release yet): exit 1, the body on stdout.
+  const notFound = Object.assign(new Error('Command failed: gh api'), {
+    stdout: '{"message":"Not Found","status":"404"}',
+    stderr: 'gh: Not Found (HTTP 404)\n',
+  });
+
+  it("asks github.com for review-boss's latest release, with a short timeout", async () => {
+    const calls: { cmd: string; args: string[]; opts: unknown }[] = [];
+    const exec: Exec = async (cmd, args, opts) => {
+      calls.push({ cmd, args, opts });
+      const body = { tag_name: 'v0.2.0', html_url: 'https://example.com/elsewhere' };
+      return { stdout: JSON.stringify(body), stderr: '' };
+    };
+
+    expect(await ghGitHub(exec, tmp).latestRelease()).toEqual({
+      version: '0.2.0',
+      url: 'https://github.com/froogle/review-boss/releases/tag/v0.2.0',
+    });
+    expect(calls).toEqual([
+      {
+        cmd: 'gh',
+        args: ['api', '--hostname', 'github.com', 'repos/froogle/review-boss/releases/latest'],
+        opts: { timeoutMs: 30_000 },
+      },
+    ]);
+  });
+
+  it('gives null when GitHub has no release (404)', async () => {
+    const { exec } = stubExec(() => notFound);
+
+    expect(await ghGitHub(exec, tmp).latestRelease()).toBeNull();
+  });
+
+  it('fails on any other gh error', async () => {
+    const { exec } = stubExec(() => new Error('gh: HTTP 401: Bad credentials'));
+
+    await expect(ghGitHub(exec, tmp).latestRelease()).rejects.toThrow('Bad credentials');
+  });
+
+  it('fails on another HTTP error, reported the way gh reports a 404', async () => {
+    const forbidden = Object.assign(new Error('Command failed: gh api'), {
+      stdout: '{"message":"Forbidden","status":"403"}',
+      stderr: 'gh: Forbidden (HTTP 403)\n',
+    });
+    const { exec } = stubExec(() => forbidden);
+
+    await expect(ghGitHub(exec, tmp).latestRelease()).rejects.toThrow();
+  });
+
+  it.each([{ tag_name: 'v1.2' }, { tag_name: 'v1.2.3-rc.1' }, { tag_name: '1.2.3' }, {}])(
+    'fails when the release tag is not vMAJOR.MINOR.PATCH: %j',
+    async (body) => {
+      const { exec } = stubExec(() => body);
+
+      await expect(ghGitHub(exec, tmp).latestRelease()).rejects.toThrow(
+        /^Unexpected output from gh/,
+      );
+    },
+  );
+});

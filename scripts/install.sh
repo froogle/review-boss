@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install review-boss for the current user: checks prerequisites, installs dependencies,
 # builds the UI and links ~/.local/bin/review-boss to bin/review-boss in this checkout.
-# Re-run to update. `scripts/install.sh --uninstall` removes the launcher. No root needed.
+# To update, run scripts/update.sh. `scripts/install.sh --uninstall` removes the launcher. No root needed.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"

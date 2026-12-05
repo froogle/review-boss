@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,7 @@ import { spawnAgent } from './agents/spawn';
 import { type CliOptions, parseOptions, reachableUrls, USAGE } from './cliOptions';
 import { exec, spawnDetached } from './exec';
 import { startServer } from './start';
+import { readVersion } from './version';
 
 const env = process.env;
 let options: CliOptions;
@@ -22,6 +24,12 @@ try {
 }
 if (options.help) {
   console.log(USAGE);
+  process.exit(0);
+}
+// The review-boss checkout this file runs from.
+const appDir = fileURLToPath(new URL('..', import.meta.url));
+if (options.version) {
+  console.log(await readVersion(appDir));
   process.exit(0);
 }
 const home = env['REVIEW_BOSS_HOME'] ?? join(homedir(), '.review-boss');
@@ -49,6 +57,21 @@ await recoverHcRuns(hcOptions);
 const hcRunner = useHc ? createHcRunner(hcOptions) : null;
 const runner = hcRunner ?? createCliRunner({ spawn: spawnAgent, userHome: homedir(), env });
 
+// Started by bin/review-boss: Update & restart writes the release tag for the launcher, stops as
+// on SIGTERM and exits 75, and the launcher applies the update and starts the server again.
+// `shutdown` is declared below; it is only called once the server is up.
+const launcher =
+  env['REVIEW_BOSS_LAUNCHER'] === '1'
+    ? {
+        requestRestart: (tag: string) => {
+          writeFile(join(home, 'update-target'), `${tag}\n`).then(
+            () => shutdown(75),
+            (e: unknown) => console.error(`Could not request the update: ${errorMessage(e)}`),
+          );
+        },
+      }
+    : undefined;
+
 const { host } = options;
 const { app, port } = await startServer({
   home,
@@ -56,9 +79,12 @@ const { app, port } = await startServer({
   host,
   port: options.port,
   webDir,
+  appDir,
   runner,
   ...(useHc && { terminals: xdgTerminals(spawnDetached) }),
   runnerFallback: choice.fallback,
+  checkUpdatesOnStart: true,
+  ...(launcher && { launcher }),
 });
 const urls = reachableUrls(host, port, networkInterfaces());
 const [url] = urls;
@@ -76,20 +102,23 @@ if (options.open) {
 }
 
 // Ctrl-C, or SIGTERM (scripts/dev.mjs, tsx watch): cancel the agents and wait for their hc
-// terminals, folder trust and session logs to be cleaned up. A second signal exits at once.
-const stop = async () => {
+// terminals, folder trust and session logs to be cleaned up, then exit with `code` (75 asks the
+// launcher to apply an update). A second signal exits at once.
+const stop = async (code: number) => {
   await app.close();
   await hcRunner?.close();
-  process.exit(0);
+  process.exit(code);
 };
 const exitNow = () => process.exit(1);
-const shutdown = () => {
-  process.off('SIGINT', shutdown).off('SIGTERM', shutdown);
+function shutdown(code: number) {
+  process.off('SIGINT', onSignal).off('SIGTERM', onSignal);
   process.on('SIGINT', exitNow).on('SIGTERM', exitNow);
-  stop().catch((e: unknown) => {
+  stop(code).catch((e: unknown) => {
     console.error(e);
     process.exit(1);
   });
-};
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+}
+// Not `shutdown` itself: Node passes a signal listener the signal's name.
+const onSignal = () => shutdown(0);
+process.on('SIGINT', onSignal);
+process.on('SIGTERM', onSignal);

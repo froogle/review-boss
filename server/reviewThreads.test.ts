@@ -9,7 +9,7 @@ import { openDb } from './db';
 import { GhPostError, type GhReviewThread, ReplyUnconfirmed } from './github';
 import { getReviewThreads, type ReviewThreadList, type ThreadReplyResult } from './reviewThreads';
 import { fakeComment, fakeGitHub, fakePr, fakeThread } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -33,7 +33,7 @@ async function openSession(threads: GhReviewThread[]) {
   const fixture = await makeFixtureRepo(tmp, join(root, 'widgets'));
   const github = fakeGitHub({ prs: [fakePr({ additions: 1, changedFiles: 1 })] });
   github.threads.set(7, threads);
-  const app = buildApp({ home, roots: [root], github });
+  const app = buildApp({ appDir: testAppDir, home, roots: [root], github });
   await app.inject({ method: 'POST', url: '/api/repos/open', payload: { path: fixture.path } });
   const session = await createSessionAndWait(app, fixture.path, 7);
   return { app, github, id: session.id };

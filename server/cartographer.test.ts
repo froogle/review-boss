@@ -14,7 +14,7 @@ import type { SessionDiagram } from './review/sessionDiagram';
 import type { AgentRun } from './review/storedRuns';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { fakeGitHub, fakePr } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -73,6 +73,7 @@ async function openSession(...cartographerScripts: FakeScript[]) {
   const base = fakeClaude({ events: cartographerSample });
   const spawn = byPrompt(base, carto, security);
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github: prGitHub(),
@@ -197,7 +198,7 @@ describe('Cartographer', () => {
     const before = (await diagram(first.app, first.session.id)).json<SessionDiagram>();
     await first.app.close();
 
-    const app = buildApp({ home, roots: [root], github: prGitHub() });
+    const app = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     expect((await diagram(app, first.session.id)).json<unknown>()).toEqual(before);
     await app.close();
   });
@@ -330,6 +331,7 @@ describe('Cartographer', () => {
       const base = fakeClaude({ events: baseMap });
       const spawn = byPrompt(base, carto, security);
       const app = buildApp({
+        appDir: testAppDir,
         home,
         roots: [root],
         github: prGitHub(),

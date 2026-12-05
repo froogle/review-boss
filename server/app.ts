@@ -19,17 +19,25 @@ import { registerLocalRoutes } from './routes/local';
 import { registerPostingRoutes } from './routes/posting';
 import { registerRepoRoutes } from './routes/repos';
 import { registerSessionRoutes } from './routes/sessions';
+import { registerUpdateRoutes } from './routes/update';
 import { SessionStore } from './sessions';
+import { type Launcher, UpdateCheck } from './update';
 
 export interface AppOptions {
   home: string;
   roots: string[]; // default scan roots (REVIEW_BOSS_ROOTS); roots saved in settings win
+  appDir: string; // the review-boss checkout this server runs from; its package.json has the version
   now?: () => Date;
   exec?: Exec;
   github?: GitHub; // default: the gh CLI; tests pass a FakeGitHub
   runner?: AgentRunner; // built in main.ts (CLI or hc backend); tests pass one over a fake claude
   terminals?: AgentTerminals; // only with the hc backend: "Open in terminal"
   runnerFallback?: string | null; // why the CLI backend runs instead of the default hc (chooseRunner)
+  // Run the update check once the app is ready (main.ts). Off by default, so tests never reach
+  // GitHub unless they ask GET /api/update with a FakeGitHub.
+  checkUpdatesOnStart?: boolean;
+  // Started by bin/review-boss (main.ts, REVIEW_BOSS_LAUNCHER=1): Update & restart can be offered.
+  launcher?: Launcher;
 }
 
 // Used when no runner is configured: every run fails straight away.
@@ -69,6 +77,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const openStreams = new Set<() => void>();
   const sessions = new SessionStore({ db, exec, github, home: opts.home, now, agents: agentRuns });
   app.addHook('onReady', () => sessions.recover());
+  const update = new UpdateCheck({
+    github,
+    appDir: opts.appDir,
+    home: opts.home,
+    now,
+    db,
+    exec,
+    launcher: opts.launcher,
+    agentsRunning: () => agentRuns.anyRunning(),
+  });
+  app.addHook('onReady', () => update.loadResult());
+  if (opts.checkUpdatesOnStart === true)
+    app.addHook('onReady', (done) => {
+      update.start();
+      done();
+    });
   // Before the HTTP server closes: it waits for open streams and requests waiting on agents.
   app.addHook('preClose', (done) => {
     for (const close of openStreams) close();
@@ -89,6 +113,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     agentRuns,
     sessions,
     roots: opts.roots,
+    appDir: opts.appDir,
     terminals: opts.terminals,
     runnerFallback: opts.runnerFallback ?? null,
     openStreams,
@@ -101,6 +126,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   registerCodeRoutes(app, ctx);
   registerDraftRoutes(app, ctx);
   registerPostingRoutes(app, ctx);
+  registerUpdateRoutes(app, update, opts.launcher);
 
   return app;
 }

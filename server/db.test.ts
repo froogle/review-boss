@@ -115,10 +115,12 @@ const REVIEW_COMMENTS_BEFORE_THREADS = `
 
 // How many migrations came after a ticket's: rewinding user_version by it re-runs that ticket's
 // migration and every later one (each later one needs its table as it was, too).
-const AFTER_22 = 4; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols
-const AFTER_23 = 2; // #42: node_chats; #69: explanations.symbols
-// Rewinding past #42 and #69 re-creates node_chats and re-adds explanations.symbols, so both go first.
-const BEFORE_LATER = 'DROP TABLE node_chats; ALTER TABLE explanations DROP COLUMN symbols;';
+const AFTER_22 = 5; // #23: review_comments thread columns, the drafts follow-up columns; #42: node_chats; #69: explanations.symbols; #8: settings update columns
+const AFTER_23 = 3; // #42: node_chats; #69: explanations.symbols; #8: settings update columns
+// Rewinding past #42, #69 and #8 re-creates node_chats and re-adds explanations.symbols and the
+// settings update columns, so all of them go first.
+const BEFORE_LATER = `DROP TABLE node_chats; ALTER TABLE explanations DROP COLUMN symbols;
+  ALTER TABLE settings DROP COLUMN check_for_updates; ALTER TABLE settings DROP COLUMN skipped_version;`;
 
 // Comment and thread ids beyond 2^53 compared as text, so no precision is lost on the way.
 const draftRows = (d: Db) =>

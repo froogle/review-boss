@@ -323,6 +323,9 @@ const migrations: string[] = [
    )`,
   // #69: explain symbols (JSON array) of a cached explanation; NULL = cached before #69, a cache miss.
   `ALTER TABLE explanations ADD COLUMN symbols TEXT`,
+  // #8: update check preferences; NULL = default (check on, nothing skipped).
+  `ALTER TABLE settings ADD COLUMN check_for_updates INTEGER;
+   ALTER TABLE settings ADD COLUMN skipped_version TEXT`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;

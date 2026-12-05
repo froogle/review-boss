@@ -15,6 +15,7 @@ import {
   makeFixtureRepo,
   runGit,
   settleSession,
+  testAppDir,
 } from './testing/fixtures';
 
 let tmp: string;
@@ -39,6 +40,7 @@ const prGitHub = () =>
 
 async function openApp(github: FakeGitHub = prGitHub()) {
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,
@@ -241,7 +243,7 @@ describe('GET /api/sessions', () => {
     const created = await createAndWait(app, 7);
     await app.close();
 
-    const restarted = buildApp({ home, roots: [root], github: prGitHub() });
+    const restarted = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     const list = await restarted.inject({ method: 'GET', url: '/api/sessions' });
     expect(list.json()).toEqual([created]);
     const one = await restarted.inject({ method: 'GET', url: `/api/sessions/${created.id}` });
@@ -351,7 +353,7 @@ describe('interrupted creation', () => {
     db.close();
     rmSync(join(created.worktreePath, '.git'));
 
-    const restarted = buildApp({ home, roots: [root], github: prGitHub() });
+    const restarted = buildApp({ appDir: testAppDir, home, roots: [root], github: prGitHub() });
     const s = (
       await restarted.inject({ method: 'GET', url: `/api/sessions/${created.id}` })
     ).json<Session>();

@@ -15,6 +15,8 @@ export interface Settings {
   fontScale: number;
   roots: string[];
   scanDepth: number;
+  checkForUpdates: boolean;
+  version: string; // the running review-boss version, sent with the settings (read-only)
 }
 
 const CACHE_KEY = 'review-boss.settings';
@@ -117,7 +119,8 @@ export function SettingsButton({
   );
 }
 
-// The panel's sections: text size, theme (hovering or focusing a swatch previews it) and repos.
+// The panel's sections: text size, theme (hovering or focusing a swatch previews it), repos and
+// the update check.
 function SettingsSections({
   settings,
   onChange,
@@ -125,7 +128,7 @@ function SettingsSections({
   onRepos,
 }: {
   settings: Settings;
-  onChange: (patch: { theme: string } | { fontScale: number }) => void;
+  onChange: (patch: SettingsPatch) => void;
   onSaved: (s: Settings) => void;
   onRepos: (repos: Repo[]) => void;
 }) {
@@ -138,15 +141,26 @@ function SettingsSections({
         onPreview={(theme) => applyAppearance(theme ?? settings.theme, settings.fontScale)}
       />
       <RepoFolders settings={settings} onSaved={onSaved} onRepos={onRepos} />
+      <label className="row">
+        <input
+          type="checkbox"
+          checked={settings.checkForUpdates}
+          onChange={(e) => onChange({ checkForUpdates: e.target.checked })}
+        />
+        Check for updates
+      </label>
+      <p className="muted">review-boss v{settings.version}</p>
     </>
   );
 }
+
+type SettingsPatch = { theme: string } | { fontScale: number } | { checkForUpdates: boolean };
 
 interface SettingsState {
   settings: Settings | null;
   setSettings: (s: Settings) => void;
   error: string | null;
-  change: (patch: { theme: string } | { fontScale: number }) => void;
+  change: (patch: SettingsPatch) => void;
 }
 
 // The settings, from the server; `change` applies a new theme or text size and saves it. The app
@@ -168,8 +182,8 @@ export function useSettings(): SettingsState {
     );
   }, []);
 
-  // Theme and text size: apply and cache straight away, then save.
-  function change(patch: { theme: string } | { fontScale: number }) {
+  // Theme, text size and Check for updates: apply straight away, then save.
+  function change(patch: SettingsPatch) {
     if (!settings) return;
     const next = { ...settings, ...patch };
     setSettings(next);

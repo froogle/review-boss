@@ -19,6 +19,7 @@ import {
   type FixtureRepo,
   makeFixtureRepo,
   runGit,
+  testAppDir,
 } from './testing/fixtures';
 
 // #39 Closing a session from the home screen: running agents are cancelled, the worktree is
@@ -47,6 +48,7 @@ const working = loadTranscript('security-sample').slice(0, 2);
 async function setup({ exec, github = fakeGitHub() }: { exec?: Exec; github?: FakeGitHub } = {}) {
   const spawn = fakeClaude({ events: working, hang: true });
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     ...(exec !== undefined && { exec }),

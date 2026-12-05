@@ -2,16 +2,22 @@ import type { NetworkInterfaceInfo } from 'node:os';
 
 import { describe, expect, it } from 'vitest';
 
-import { parseOptions, reachableUrls } from './cliOptions';
+import { parseOptions, reachableUrls, USAGE } from './cliOptions';
 
 describe('parseOptions', () => {
   it('defaults to 0.0.0.0:4317 and opening the browser', () => {
-    expect(parseOptions([], {})).toEqual({ host: '0.0.0.0', port: 4317, open: true, help: false });
+    expect(parseOptions([], {})).toEqual({
+      host: '0.0.0.0',
+      port: 4317,
+      open: true,
+      help: false,
+      version: false,
+    });
   });
 
   it('reads HOST, PORT and REVIEW_BOSS_NO_OPEN from the environment', () => {
     expect(parseOptions([], { HOST: '127.0.0.1', PORT: '5000', REVIEW_BOSS_NO_OPEN: '1' })).toEqual(
-      { host: '127.0.0.1', port: 5000, open: false, help: false },
+      { host: '127.0.0.1', port: 5000, open: false, help: false, version: false },
     );
   });
 
@@ -22,6 +28,7 @@ describe('parseOptions', () => {
       port: 6000,
       open: false,
       help: false,
+      version: false,
     });
     expect(parseOptions(['--host=::1', '--port=6001'], env)).toMatchObject({
       host: '::1',
@@ -32,6 +39,11 @@ describe('parseOptions', () => {
   it('recognises --help and -h', () => {
     expect(parseOptions(['--help'], {}).help).toBe(true);
     expect(parseOptions(['-h'], {}).help).toBe(true);
+  });
+
+  it('recognises --version, listed in the usage text', () => {
+    expect(parseOptions(['--version'], {}).version).toBe(true);
+    expect(USAGE).toMatch(/^ {2}--version +Print the version$/m);
   });
 
   it('rejects unknown flags, missing values and bad ports', () => {

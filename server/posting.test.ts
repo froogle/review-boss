@@ -12,7 +12,7 @@ import { addDraft as insertDraft, type DraftView, type NewDraft, setDraftState }
 import type { ReviewPreview } from './posting';
 import { fakeClaude, type FakeScript, loadTranscript, withResult } from './testing/fakeClaude';
 import { type FakeGitHub, fakeGitHub } from './testing/fakeGitHub';
-import { createSessionAndWait, makeFixtureRepo } from './testing/fixtures';
+import { createSessionAndWait, makeFixtureRepo, testAppDir } from './testing/fixtures';
 
 let tmp: string;
 let home: string;
@@ -74,6 +74,7 @@ async function openSession(...scripts: FakeScript[]) {
       ),
   });
   const app = buildApp({
+    appDir: testAppDir,
     home,
     roots: [root],
     github,
@@ -447,7 +448,7 @@ describe('posting a review', () => {
 
     // Recorded durably: a fresh app over the same home still lists it.
     await app.close();
-    const again = buildApp({ home, roots: [root], github: fakeGitHub() });
+    const again = buildApp({ appDir: testAppDir, home, roots: [root], github: fakeGitHub() });
     const list = await again.inject({
       method: 'GET',
       url: `/api/sessions/${session.id}/posted-reviews`,

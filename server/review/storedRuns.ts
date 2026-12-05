@@ -156,6 +156,15 @@ export function anyRunActive(db: Db, sessionId: number): boolean {
   );
 }
 
+// Whether any agent run, in any session, is queued or working. One-shot runs (explain,
+// consolidation, node chat) aren't agent runs, so they don't count.
+export function anyRunActiveAnywhere(db: Db): boolean {
+  return (
+    db.prepare(`SELECT 1 FROM agent_runs WHERE status IN ('queued', 'working') LIMIT 1`).get() !==
+    undefined
+  );
+}
+
 // The stored transcript of one of this session's runs; undefined for an unknown run.
 export function readTranscript(
   db: Db,
